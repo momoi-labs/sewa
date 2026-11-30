@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use sewa_controller::install::AgentFiles;
+use sewa_controller::logging::{LogFormat, SERVICE_NAME, init_logging};
 use sewa_controller::whois::Tailscale;
 use sewa_controller::{AppState, MIGRATOR, router, status};
 
@@ -61,6 +62,15 @@ struct Args {
         help = "tailscaled's local API socket."
     )]
     tailscale_socket: PathBuf,
+
+    #[arg(
+        long,
+        value_enum,
+        env = "SEWA_LOG_FORMAT",
+        default_value_t = LogFormat::Json,
+        help = "Log output format."
+    )]
+    log_format: LogFormat,
 }
 
 fn parse_public_url(value: &str) -> Result<String, String> {
@@ -77,12 +87,8 @@ fn parse_public_url(value: &str) -> Result<String, String> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
     let args = Args::parse();
+    init_logging(args.log_format);
     let admins: Vec<String> = args
         .admins
         .into_iter()
@@ -111,7 +117,12 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .with_context(|| format!("cannot listen on {}", args.listen))?;
-    tracing::info!(listen = %args.listen, "sewa-controller serves");
+    tracing::info!(
+        "service.name" = SERVICE_NAME,
+        listen = %args.listen,
+        log_format = args.log_format.as_str(),
+        "sewa-controller serves"
+    );
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -125,7 +136,28 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_public_url;
+    use std::ffi::OsStr;
+
+    use clap::{CommandFactory, Parser};
+    use sewa_controller::logging::LogFormat;
+
+    use super::{Args, parse_public_url};
+
+    fn base_args<'a>() -> Vec<&'a str> {
+        vec![
+            "sewa-controller",
+            "--database-url",
+            "postgres://sewa:sewa@127.0.0.1:5432/sewa",
+            "--listen",
+            "127.0.0.1:8080",
+            "--public-url",
+            "http://controller.example:8080",
+            "--admins",
+            "admin@example.com",
+            "--agent-dir",
+            "/tmp/agents",
+        ]
+    }
 
     #[test]
     fn public_urls() {
@@ -136,5 +168,28 @@ mod tests {
         assert!(parse_public_url("controller.example").is_err());
         assert!(parse_public_url("http://user@controller.example").is_err());
         assert!(parse_public_url("https://").is_err());
+    }
+
+    #[test]
+    fn log_format_defaults_to_json_and_accepts_override() {
+        let parsed = Args::try_parse_from(base_args()).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Json);
+
+        let mut pretty_args = base_args();
+        pretty_args.push("--log-format=pretty");
+        let parsed = Args::try_parse_from(pretty_args).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Pretty);
+
+        let mut json_args = base_args();
+        json_args.extend(["--log-format", "json"]);
+        let parsed = Args::try_parse_from(json_args).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Json);
+
+        let command = Args::command();
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == "log_format")
+            .unwrap();
+        assert_eq!(arg.get_env(), Some(OsStr::new("SEWA_LOG_FORMAT")));
     }
 }

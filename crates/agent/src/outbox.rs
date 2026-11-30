@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use prost::Message;
 
+use crate::logging::SERVICE_NAME;
 use crate::opamp::PLAN_CAPABILITY;
 use crate::opamp::proto::CustomMessage;
 use crate::state::write_private;
@@ -37,7 +38,11 @@ impl Outbox {
                 match message {
                     Some(message) => found.push(message),
                     None => {
-                        eprintln!("sewa-agent: dropped {} from the outbox", path.display());
+                        tracing::warn!(
+                            "service.name" = SERVICE_NAME,
+                            path = %path.display(),
+                            "dropped corrupt outbox entry"
+                        );
                         let _ = fs::remove_file(&path);
                     }
                 }
@@ -60,7 +65,11 @@ impl Outbox {
         self.next += 1;
         let written = self.write(sequence, &message);
         if let Err(error) = &written {
-            eprintln!("sewa-agent: cannot keep a report on disk: {error}");
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                %error,
+                "cannot persist outbox report"
+            );
         }
         self.size += message.encoded_len();
         self.entries.push_back((sequence, message));
@@ -129,7 +138,11 @@ impl Outbox {
             dropped += 1;
         }
         if dropped > 0 {
-            eprintln!("sewa-agent: the outbox is full; dropped {dropped} old report(s)");
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                dropped,
+                "outbox full, dropped old reports"
+            );
         }
     }
 }
