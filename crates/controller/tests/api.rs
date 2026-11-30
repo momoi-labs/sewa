@@ -2138,3 +2138,168 @@ async fn an_outcome_locks_the_host_before_its_sync_row(pool: PgPool) {
     deleting.commit().await.unwrap();
     saving.await.unwrap().unwrap();
 }
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl LogBuffer {
+    fn output(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+struct LogBufferGuard(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBufferGuard {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = LogBufferGuard;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LogBufferGuard(self.0.clone())
+    }
+}
+
+#[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
+async fn router_emits_flat_otel_json_logs_and_echoes_trace_headers(pool: PgPool) {
+    use sewa_controller::logging::{LogFormat, SERVICE_NAME, make_subscriber, parse_traceparent};
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::EnvFilter;
+
+    let app = app(pool);
+    let buffer = LogBuffer::default();
+    let subscriber = make_subscriber(LogFormat::Json, EnvFilter::new("info"), buffer.clone());
+
+    let incoming = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let (ok_response, forbidden_response, not_found_response) = async {
+        let mut ok_req = Request::get("/api/instance?token=secret-query-token")
+            .header("traceparent", incoming)
+            .header(header::AUTHORIZATION, "Bearer secret-auth-header")
+            .body(Body::empty())
+            .unwrap();
+        ok_req
+            .extensions_mut()
+            .insert(ConnectInfo(ADMIN.parse::<SocketAddr>().unwrap()));
+        let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+
+        let mut forbidden_req = Request::get("/api/hosts").body(Body::empty()).unwrap();
+        forbidden_req
+            .extensions_mut()
+            .insert(ConnectInfo(OFF_TAILNET.parse::<SocketAddr>().unwrap()));
+        let forbidden_resp = app.clone().oneshot(forbidden_req).await.unwrap();
+
+        let mut missing_req = Request::get("/api/does-not-exist")
+            .body(Body::empty())
+            .unwrap();
+        missing_req
+            .extensions_mut()
+            .insert(ConnectInfo(ADMIN.parse::<SocketAddr>().unwrap()));
+        let missing_resp = app.clone().oneshot(missing_req).await.unwrap();
+
+        (ok_resp, forbidden_resp, missing_resp)
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    assert_eq!(ok_response.status(), StatusCode::OK);
+    let ok_traceparent = ok_response
+        .headers()
+        .get("traceparent")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let (trace_id, flags) = parse_traceparent(ok_traceparent).unwrap();
+    assert_eq!(trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_eq!(flags, "01");
+    let ok_span_id = ok_traceparent.split('-').nth(2).unwrap();
+    assert_ne!(ok_span_id, "00f067aa0ba902b7");
+    let ok_req_id = ok_response
+        .headers()
+        .get("x-request-id")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(Uuid::parse_str(ok_req_id).unwrap().get_version_num(), 4);
+
+    assert_eq!(forbidden_response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        parse_traceparent(
+            forbidden_response
+                .headers()
+                .get("traceparent")
+                .unwrap()
+                .to_str()
+                .unwrap()
+        )
+        .is_some()
+    );
+    assert_eq!(not_found_response.status(), StatusCode::NOT_FOUND);
+
+    let raw = buffer.output();
+    assert!(!raw.contains("secret-query-token"));
+    assert!(!raw.contains("secret-auth-header"));
+
+    let events: Vec<Value> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 3);
+
+    assert_eq!(events[0]["level"], "INFO");
+    assert_eq!(events[0]["service.name"], SERVICE_NAME);
+    assert_eq!(events[0]["trace_id"], "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_eq!(events[0]["span_id"], ok_span_id);
+    assert_eq!(events[0]["http.request.method"], "GET");
+    assert_eq!(events[0]["http.response.status_code"], 200);
+    assert_eq!(events[0]["url.path"], "/api/instance");
+    assert!(events[0]["http.response.body.size"].as_u64().unwrap() > 0);
+    assert!(events[0]["duration_ms"].is_number());
+    assert!(events[0].get("fields").is_none());
+
+    assert_eq!(events[1]["level"], "WARN");
+    assert_eq!(events[1]["http.response.status_code"], 403);
+    assert_eq!(events[1]["url.path"], "/api/hosts");
+
+    assert_eq!(events[2]["level"], "WARN");
+    assert_eq!(events[2]["http.response.status_code"], 404);
+    assert_eq!(events[2]["url.path"], "/api/does-not-exist");
+}
+
+#[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
+async fn router_pretty_format_emits_single_line_non_json(pool: PgPool) {
+    use sewa_controller::logging::{LogFormat, make_subscriber};
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::EnvFilter;
+
+    let app = app(pool);
+    let buffer = LogBuffer::default();
+    let subscriber = make_subscriber(LogFormat::Pretty, EnvFilter::new("info"), buffer.clone());
+
+    let mut request = Request::get("/api/instance").body(Body::empty()).unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(ADMIN.parse::<SocketAddr>().unwrap()));
+    let response = app
+        .oneshot(request)
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let output = buffer.output();
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 1);
+    assert!(serde_json::from_str::<Value>(lines[0]).is_err());
+    assert!(lines[0].contains("http request completed"));
+    assert!(lines[0].contains("url.path"));
+    assert!(lines[0].contains("/api/instance"));
+}

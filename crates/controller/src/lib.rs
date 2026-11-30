@@ -17,6 +17,7 @@ pub mod error;
 pub mod events;
 pub mod hosts;
 pub mod install;
+pub mod logging;
 pub mod opamp;
 pub mod passkeys;
 pub mod roles;
@@ -93,5 +94,6 @@ pub fn router(state: AppState) -> Router {
         .route("/files/{name}", get(install::serve_file))
         .route("/install", get(install::serve_script))
         .fallback(web::serve)
+        .layer(middleware::from_fn(logging::http_middleware))
         .with_state(state)
 }

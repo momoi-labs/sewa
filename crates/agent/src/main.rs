@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
+mod logging;
 mod native;
 mod opamp;
 mod outbox;
@@ -11,6 +12,7 @@ mod plan;
 mod state;
 mod worker;
 
+use logging::{LogFormat, SERVICE_NAME, init_logging};
 use opamp::{AGENT_VERSION, Host, POLL_INTERVAL};
 use plan::Planner;
 use state::State;
@@ -23,6 +25,15 @@ use worker::Worker;
     about = "The node side of sewa: reports this machine to the controller."
 )]
 struct Cli {
+    #[arg(
+        long,
+        value_enum,
+        env = "SEWA_LOG_FORMAT",
+        default_value_t = LogFormat::Json,
+        global = true,
+        help = "Log output format."
+    )]
+    log_format: LogFormat,
     #[command(subcommand)]
     command: Command,
 }
@@ -79,15 +90,16 @@ struct RunArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    init_logging(cli.log_format);
     let result = match cli.command {
         Command::Enroll(args) => enroll(args),
-        Command::Run(args) => run(args),
+        Command::Run(args) => run(args, cli.log_format),
         Command::Pin(args) => pin(args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("sewa-agent: {error}");
+            tracing::error!("service.name" = SERVICE_NAME, %error, "sewa-agent failed");
             ExitCode::FAILURE
         }
     }
@@ -152,7 +164,11 @@ fn enroll(args: EnrollArgs) -> Result<(), String> {
                 state.dir.display()
             )
         })?;
-    eprintln!("sewa-agent: enrolled with {server}");
+    tracing::info!(
+        "service.name" = SERVICE_NAME,
+        server = %server,
+        "enrolled with controller"
+    );
     Ok(())
 }
 
@@ -173,21 +189,19 @@ fn pin(args: StateArgs) -> Result<(), String> {
         .store_approvers(&pinned)
         .map_err(|error| format!("cannot store the keys in {}: {error}", state.dir.display()))?;
     if pinned.keys.is_empty() {
-        eprintln!(
-            "sewa-agent: no approver key is pinned; this machine applies nothing until \
-             a passkey is registered and the install runs again"
-        );
+        tracing::warn!("service.name" = SERVICE_NAME, "no approver key pinned");
     } else {
-        eprintln!(
-            "sewa-agent: pinned {} approver key(s) for {}",
-            pinned.keys.len(),
-            pinned.rp_id
+        tracing::info!(
+            "service.name" = SERVICE_NAME,
+            approver_count = pinned.keys.len(),
+            rp_id = %pinned.rp_id,
+            "pinned approver keys"
         );
     }
     Ok(())
 }
 
-fn run(args: RunArgs) -> Result<(), String> {
+fn run(args: RunArgs, log_format: LogFormat) -> Result<(), String> {
     let state = state(args.state)?;
     let (server, credential) = state
         .enrollment()
@@ -198,12 +212,16 @@ fn run(args: RunArgs) -> Result<(), String> {
     let url = format!("{server}/v1/opamp");
     let agent = opamp::http_agent();
     let host = Host::this();
-    eprintln!(
-        "sewa-agent {AGENT_VERSION}: reporting to {server} as {}",
-        host.user
+    tracing::info!(
+        "service.name" = SERVICE_NAME,
+        version = AGENT_VERSION,
+        server = %server,
+        user = %host.user,
+        log_format = log_format.as_str(),
+        "sewa-agent started"
     );
     if state.approvers().keys.is_empty() {
-        eprintln!("sewa-agent: no approver key is pinned; this machine applies nothing");
+        tracing::warn!("service.name" = SERVICE_NAME, "no approver key pinned");
     }
     let planner = Planner::new(&state.dir, args.mise);
     let mut worker = Worker::new(planner, state, uid);
@@ -217,15 +235,17 @@ fn run(args: RunArgs) -> Result<(), String> {
         }) {
             Ok(()) => {
                 if failing {
-                    eprintln!("sewa-agent: the controller answers again");
+                    tracing::info!("service.name" = SERVICE_NAME, "controller reachable again");
                 }
                 failing = false;
             }
             Err(error) => {
                 if !failing {
-                    eprintln!(
-                        "sewa-agent: cannot report: {error}; reports wait in the outbox ({} now)",
-                        worker.outbox.len()
+                    tracing::warn!(
+                        "service.name" = SERVICE_NAME,
+                        %error,
+                        outbox_len = worker.outbox.len(),
+                        "cannot report to controller"
                     );
                 }
                 failing = true;
@@ -241,11 +261,37 @@ fn run(args: RunArgs) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::json_string;
+    use std::ffi::OsStr;
+
+    use clap::{CommandFactory, Parser};
+
+    use super::{Cli, LogFormat, json_string};
 
     #[test]
     fn quotes_json() {
         assert_eq!(json_string(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(json_string("a\nb"), r#""a\u000ab""#);
+    }
+
+    #[test]
+    fn log_format_defaults_to_json_and_accepts_override() {
+        let parsed = Cli::try_parse_from(["sewa-agent", "run"]).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Json);
+
+        let parsed = Cli::try_parse_from(["sewa-agent", "--log-format=pretty", "run"]).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Pretty);
+
+        let parsed = Cli::try_parse_from(["sewa-agent", "run", "--log-format", "pretty"]).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Pretty);
+
+        let parsed = Cli::try_parse_from(["sewa-agent", "pin", "--log-format=json"]).unwrap();
+        assert_eq!(parsed.log_format, LogFormat::Json);
+
+        let command = Cli::command();
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == "log_format")
+            .unwrap();
+        assert_eq!(arg.get_env(), Some(OsStr::new("SEWA_LOG_FORMAT")));
     }
 }

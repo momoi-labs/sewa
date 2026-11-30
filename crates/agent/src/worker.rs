@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sewa_approval::{Outcome, Progress, Signed};
 use uuid::Uuid;
 
+use crate::logging::SERVICE_NAME;
 use crate::opamp::proto::{
     AgentRemoteConfig, AgentToServer, ComponentHealth, CustomMessage, RemoteConfigStatus,
     RemoteConfigStatuses, ServerToAgent,
@@ -92,9 +93,10 @@ impl Worker {
             .read(APPLYING)
             .and_then(|bytes| serde_json::from_slice::<Applying>(&bytes).ok())
         {
-            eprintln!(
-                "sewa-agent: the agent stopped while it applied change {}",
-                applying.change_id
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                change_id = %applying.change_id,
+                "agent stopped during apply"
             );
             let persisted = self.report_outcome(Outcome {
                 approval_id: applying.approval_id,
@@ -153,7 +155,11 @@ impl Worker {
 
     pub fn receive(&mut self, remote: AgentRemoteConfig) {
         if let Err(error) = self.state.write(REMOTE_CONFIG, &remote.encode_to_vec()) {
-            eprintln!("sewa-agent: cannot keep the config on disk: {error}");
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                %error,
+                "cannot persist remote config"
+            );
         }
         self.take(remote);
         let names: Vec<&str> = self.configs.keys().map(String::as_str).collect();
@@ -208,7 +214,11 @@ impl Worker {
         let signed = match serde_json::from_slice::<Signed>(&custom.data) {
             Ok(signed) => signed,
             Err(error) => {
-                eprintln!("sewa-agent: cannot read an approval: {error}");
+                tracing::warn!(
+                    "service.name" = SERVICE_NAME,
+                    %error,
+                    "cannot decode approval"
+                );
                 return;
             }
         };
@@ -221,12 +231,19 @@ impl Worker {
         }
         let answered = serde_json::to_vec(&self.answered).unwrap_or_default();
         if let Err(error) = self.state.write(ANSWERED, &answered) {
-            eprintln!("sewa-agent: cannot keep the answered approvals on disk: {error}");
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                %error,
+                "cannot persist answered approvals"
+            );
         }
         let (status, plan_hash, log) = self.check_and_apply(&signed, progress);
-        eprintln!(
-            "sewa-agent: approval {} of change {}: {status}",
-            signed.approval.approval_id, signed.approval.change_id
+        tracing::info!(
+            "service.name" = SERVICE_NAME,
+            approval_id = %signed.approval.approval_id,
+            change_id = %signed.approval.change_id,
+            status,
+            "approval processed"
         );
         let outcome = Outcome {
             approval_id: signed.approval.approval_id,
@@ -323,21 +340,33 @@ impl Worker {
             PLANNED,
             &serde_json::to_vec(&self.planned).unwrap_or_default(),
         ) {
-            eprintln!("sewa-agent: cannot keep the planned configs on disk: {error}");
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                %error,
+                "cannot persist planned configs"
+            );
         }
         let explicit = (name == CURRENT).then(plan::explicit_packages).flatten();
         if name == CURRENT {
             self.current_planned_at = Some(Instant::now());
             self.health = Some(health(&plan));
         }
-        eprintln!(
-            "sewa-agent: planned {name}: exit {}{}",
-            plan.exit_code,
-            plan.error
-                .as_deref()
-                .map(|error| format!(", {error}"))
-                .unwrap_or_default()
-        );
+        if let Some(error) = plan.error.as_deref() {
+            tracing::warn!(
+                "service.name" = SERVICE_NAME,
+                config = name,
+                exit_code = plan.exit_code,
+                error,
+                "config planned"
+            );
+        } else {
+            tracing::info!(
+                "service.name" = SERVICE_NAME,
+                config = name,
+                exit_code = plan.exit_code,
+                "config planned"
+            );
+        }
         self.outbox.push(CustomMessage {
             capability: PLAN_CAPABILITY.to_owned(),
             r#type: PLAN_TYPE.to_owned(),
