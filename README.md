@@ -28,6 +28,23 @@ and stops. The agent never installs Homebrew: a sync on a Mac without it
 fails with "Homebrew is missing; rerun the install script". See
 [docs/api.md](docs/api.md#get-install).
 
+## Move to post-quantum passkeys
+
+New passkeys use ML-DSA, or ES384 or RS256 when the authenticator has no
+ML-DSA. ES256 passkeys registered before keep working. To move a fleet:
+
+1. Upgrade every agent. An agent from before this change cannot read an
+   ML-DSA, ES384, or RS256 key, so its `pin` fails and it applies nothing
+   signed with one.
+2. Add the new passkey on the Passkeys page, for example in 1Password
+   8.12.48 or later.
+3. Refresh the pins on each host. Running the install script again does
+   not do this, because its token works once. Run
+   `sudo sewa-agent pin --from-controller` on Linux, or
+   `sudo -H -u <agent user> sewa-agent pin --from-controller` on macOS.
+   The host keeps its enrollment and keeps its ES256 keys pinned. See
+   [docs/api.md](docs/api.md#refresh-the-pinned-keys).
+
 ## What sewa will do
 
 - Run a node agent, written in Rust, as a system service on each machine:

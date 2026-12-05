@@ -3,7 +3,7 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sewa_approval::{Approver, Pinned, Rejection};
+use sewa_approval::{Algorithm, Approver, Pinned, Rejection};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -67,8 +67,8 @@ pub async fn keys(
     public_url: &str,
     login: Option<&str>,
 ) -> sqlx::Result<Pinned> {
-    let rows: Vec<(Vec<u8>, Vec<u8>, String)> = sqlx::query_as(
-        "SELECT credential_id, public_key, login FROM passkeys
+    let rows: Vec<(Vec<u8>, Vec<u8>, String, i64)> = sqlx::query_as(
+        "SELECT credential_id, public_key, login, algorithm FROM passkeys
          WHERE $1::text IS NULL OR login = $1
          ORDER BY created_at, id",
     )
@@ -81,12 +81,16 @@ pub async fn keys(
         origin,
         keys: rows
             .into_iter()
-            .map(|(id, public_key, login)| Approver {
-                id: sewa_approval::encode(&id),
-                public_key: sewa_approval::encode(&public_key),
-                login,
+            .map(|(id, public_key, login, algorithm)| {
+                Ok(Approver {
+                    id: sewa_approval::encode(&id),
+                    public_key: sewa_approval::encode(&public_key),
+                    login,
+                    algorithm: Algorithm::try_from(algorithm)
+                        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+                })
             })
-            .collect(),
+            .collect::<sqlx::Result<_>>()?,
     })
 }
 
@@ -107,7 +111,7 @@ pub struct Options {
     pub challenge: String,
     pub rp: RelyingParty,
     pub user: User,
-    pub algorithm: i64,
+    pub algorithms: [i64; 5],
     pub exclude_credentials: Vec<String>,
 }
 
@@ -142,7 +146,7 @@ pub async fn options(
             id: sewa_approval::encode(&Sha256::digest(identity.login.as_bytes())[..16]),
             name: identity.login,
         },
-        algorithm: sewa_approval::ES256,
+        algorithms: sewa_approval::OFFERED,
         exclude_credentials: mine.keys.into_iter().map(|key| key.id).collect(),
     }))
 }
@@ -151,8 +155,8 @@ pub async fn options(
 pub struct Registration {
     pub name: String,
     pub credential_id: String,
-    pub public_key: String,
-    pub algorithm: i64,
+    #[serde(default)]
+    pub algorithm: Option<i64>,
     pub authenticator_data: String,
     pub client_data_json: String,
 }
@@ -170,28 +174,26 @@ pub async fn register(
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
         return Err(Failure::new(StatusCode::BAD_REQUEST, "invalid_name"));
     }
-    if registration.algorithm != sewa_approval::ES256 {
-        return Err(Failure::new(
-            StatusCode::BAD_REQUEST,
-            "unsupported_algorithm",
-        ));
-    }
-    sewa_approval::public_key(&registration.public_key).map_err(|_| invalid())?;
     let decode = |text: &str| sewa_approval::decode(text).map_err(|_| invalid());
     let credential_id = decode(&registration.credential_id)?;
-    let public_key = decode(&registration.public_key)?;
     let client_data = decode(&registration.client_data_json)?;
     let authenticator_data = decode(&registration.authenticator_data)?;
     if credential_id.is_empty() || credential_id.len() > 1023 {
         return Err(invalid());
     }
     let (rp_id, origin) = relying_party(&state.public_url);
-    if authenticator_data.len() < 37
-        || authenticator_data[..32] != Sha256::digest(rp_id.as_bytes())[..]
-        || authenticator_data[32] & 0x01 == 0
-    {
-        return Err(invalid());
-    }
+    let key = sewa_approval::registered_key(
+        &rp_id,
+        &authenticator_data,
+        &credential_id,
+        registration.algorithm.unwrap_or(0),
+    )
+    .map_err(|rejection| match rejection {
+        Rejection::UnsupportedAlgorithm => {
+            Failure::new(StatusCode::BAD_REQUEST, "unsupported_algorithm")
+        }
+        _ => invalid(),
+    })?;
     #[derive(Deserialize)]
     struct Challenge {
         challenge: String,
@@ -222,14 +224,16 @@ pub async fn register(
             _ => invalid(),
         })?;
     let row: Option<PasskeyRow> = sqlx::query_as(
-        "INSERT INTO passkeys (login, name, credential_id, public_key) VALUES ($1, $2, $3, $4)
+        "INSERT INTO passkeys (login, name, credential_id, public_key, algorithm)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (credential_id) DO NOTHING
          RETURNING id, login, name, credential_id, created_at",
     )
     .bind(&identity.login)
     .bind(name)
     .bind(&credential_id)
-    .bind(&public_key)
+    .bind(&key.public_key)
+    .bind(key.algorithm.cose())
     .fetch_optional(&mut *transaction)
     .await?;
     let Some(row) = row else {

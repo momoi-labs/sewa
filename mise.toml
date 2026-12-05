@@ -1,7 +1,7 @@
 [tools]
 rust = "1.98"
 # Build sewa-agent for the install script (dev/agent-files.sh).
-zig = "0.15.2"
+zig = "0.17.1"
 "cargo:cargo-zigbuild" = "0.23.0"
 
 [tasks.no-comments]
