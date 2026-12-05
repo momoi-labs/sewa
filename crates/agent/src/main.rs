@@ -49,7 +49,18 @@ enum Command {
     #[command(
         about = "Pin the approver keys, read as JSON from stdin, replacing the keys pinned before. The install script runs this; with no key pinned the agent applies nothing."
     )]
-    Pin(StateArgs),
+    Pin(PinArgs),
+}
+
+#[derive(Debug, Args)]
+struct PinArgs {
+    #[command(flatten)]
+    state: StateArgs,
+    #[arg(
+        long,
+        help = "Read the keys from the controller this agent enrolled with, instead of stdin. The enrollment stays."
+    )]
+    from_controller: bool,
 }
 
 #[derive(Debug, Args)]
@@ -172,18 +183,49 @@ fn enroll(args: EnrollArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn pin(args: StateArgs) -> Result<(), String> {
-    let state = state(args)?;
-    let mut input = String::new();
-    std::io::stdin()
-        .take(1024 * 1024)
-        .read_to_string(&mut input)
-        .map_err(|error| format!("cannot read the keys: {error}"))?;
+const KEYS_LIMIT: u64 = 1024 * 1024;
+
+fn controller_keys(state: &State) -> Result<String, String> {
+    let (server, _) = state
+        .enrollment()
+        .map_err(|error| format!("not enrolled ({error}); run sewa-agent enroll first"))?;
+    let mut response = opamp::http_agent()
+        .get(format!("{server}/approvers"))
+        .call()
+        .map_err(|error| format!("cannot reach {server}: {error}"))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(format!("the controller answered {status}"));
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(KEYS_LIMIT)
+        .read_to_string()
+        .map_err(|error| format!("cannot read the keys: {error}"))
+}
+
+fn pin(args: PinArgs) -> Result<(), String> {
+    let state = state(args.state)?;
+    let input = if args.from_controller {
+        controller_keys(&state)?
+    } else {
+        let mut input = String::new();
+        std::io::stdin()
+            .take(KEYS_LIMIT)
+            .read_to_string(&mut input)
+            .map_err(|error| format!("cannot read the keys: {error}"))?;
+        input
+    };
     let pinned: sewa_approval::Pinned =
         serde_json::from_str(&input).map_err(|error| format!("cannot read the keys: {error}"))?;
     for key in &pinned.keys {
-        sewa_approval::public_key(&key.public_key)
-            .map_err(|_| format!("the key of {} does not decode", key.login))?;
+        sewa_approval::approver_key(key).map_err(|rejection| {
+            format!(
+                "the {} key of {} does not load: {rejection}",
+                key.algorithm, key.login
+            )
+        })?;
     }
     state
         .store_approvers(&pinned)
@@ -194,6 +236,12 @@ fn pin(args: StateArgs) -> Result<(), String> {
         tracing::info!(
             "service.name" = SERVICE_NAME,
             approver_count = pinned.keys.len(),
+            algorithms = %pinned
+                .keys
+                .iter()
+                .map(|key| key.algorithm.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
             rp_id = %pinned.rp_id,
             "pinned approver keys"
         );

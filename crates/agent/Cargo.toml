@@ -14,6 +14,7 @@ path = "src/main.rs"
 clap.workspace = true
 nix.workspace = true
 prost.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sewa-approval = { path = "../approval" }
@@ -29,8 +30,13 @@ prost-build.workspace = true
 protox.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs"] }
 sewa-approval = { path = "../approval", features = ["testing"] }
+sewa-controller = { path = "../controller" }
+sqlx.workspace = true
 tempfile.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

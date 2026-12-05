@@ -84,6 +84,14 @@ pub async fn serve_script(
         .into_response())
 }
 
+pub async fn serve_approvers(
+    State(state): State<crate::AppState>,
+) -> crate::error::ApiResult<axum::Json<Pinned>> {
+    let mut connection = state.pool.acquire().await?;
+    let pinned = crate::passkeys::pinned(&mut connection, &state.public_url).await?;
+    Ok(axum::Json(pinned))
+}
+
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
@@ -348,11 +356,12 @@ mod tests {
                 id: "a'b".to_owned(),
                 public_key: "key".to_owned(),
                 login: "admin@example.com".to_owned(),
+                algorithm: sewa_approval::Algorithm::MlDsa65,
             }],
         };
         let script = script("https://sewa.example", &[], &pinned);
         assert!(script.contains(
-            r#"approvers='{"rp_id":"sewa.example","origin":"https://sewa.example","keys":[{"id":"a'\''b","public_key":"key","login":"admin@example.com"}]}'"#
+            r#"approvers='{"rp_id":"sewa.example","origin":"https://sewa.example","keys":[{"id":"a'\''b","public_key":"key","login":"admin@example.com","algorithm":-49}]}'"#
         ));
         assert!(script.contains("printf '%s\\n' \"$approvers\" | \"$bin\" pin\n"));
         let output = Command::new("sh")

@@ -1,7 +1,9 @@
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use uuid::Uuid;
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -125,7 +127,19 @@ impl fmt::Display for ExchangeError {
 }
 
 pub fn http_agent() -> ureq::Agent {
+    http_agent_with(RootCerts::WebPki)
+}
+
+fn http_agent_with(roots: RootCerts) -> ureq::Agent {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::Rustls)
+                .root_certs(roots)
+                .unversioned_rustls_crypto_provider(provider)
+                .build(),
+        )
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_global(Some(Duration::from_secs(10)))
         .max_redirects(0)
@@ -207,5 +221,101 @@ mod tests {
         let message = message(Uuid::now_v7(), 3, &host);
         let bytes = message.encode_to_vec();
         assert_eq!(AgentToServer::decode(bytes.as_slice()).unwrap(), message);
+    }
+
+    #[derive(Debug)]
+    struct Offered {
+        key: Arc<rustls::sign::CertifiedKey>,
+        groups: std::sync::Mutex<Vec<rustls::NamedGroup>>,
+    }
+
+    impl rustls::server::ResolvesServerCert for Offered {
+        fn resolve(
+            &self,
+            hello: rustls::server::ClientHello<'_>,
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            *self.groups.lock().unwrap() = hello.named_groups().unwrap_or_default().to_vec();
+            Some(self.key.clone())
+        }
+    }
+
+    fn handshake(
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> (u16, String, Vec<rustls::NamedGroup>) {
+        use std::io::{Read as _, Write as _};
+
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let certificate = certified.cert.der().clone();
+        let key = rustls::pki_types::PrivateKeyDer::try_from(certified.signing_key.serialize_der())
+            .unwrap();
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        };
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth();
+        let offered = Arc::new(Offered {
+            key: Arc::new(rustls::sign::CertifiedKey::new(
+                vec![certificate.clone()],
+                rustls::crypto::aws_lc_rs::sign::any_supported_type(&key).unwrap(),
+            )),
+            groups: std::sync::Mutex::new(Vec::new()),
+        });
+        let config = config.with_cert_resolver(offered.clone());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            let mut stream = rustls::StreamOwned::new(connection, socket);
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let group = stream
+                .conn
+                .negotiated_key_exchange_group()
+                .map(|group| format!("{:?}", group.name()))
+                .unwrap_or_default();
+            let kind = stream.conn.handshake_kind();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+            stream.conn.send_close_notify();
+            stream.flush().unwrap();
+            (group, kind)
+        });
+        let roots =
+            RootCerts::new_with_certs(&[
+                ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned()
+            ]);
+        let status = http_agent_with(roots)
+            .get(format!("https://localhost:{port}/"))
+            .call()
+            .unwrap()
+            .status()
+            .as_u16();
+        let (group, kind) = server.join().unwrap();
+        let offered = offered.groups.lock().unwrap().clone();
+        println!(
+            "offered {offered:?}, negotiated key exchange group: {group}, handshake: {kind:?}"
+        );
+        assert_eq!(kind, Some(rustls::HandshakeKind::Full));
+        (status, group, offered)
+    }
+
+    #[test]
+    fn the_agent_offers_x25519mlkem768_first_and_keeps_x25519() {
+        let (status, group, offered) =
+            handshake(vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768]);
+        assert_eq!((status, group.as_str()), (200, "X25519MLKEM768"));
+        assert_eq!(offered.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
+        assert!(offered.contains(&rustls::NamedGroup::X25519));
+        let (status, group, _) = handshake(vec![rustls::crypto::aws_lc_rs::kx_group::X25519]);
+        assert_eq!((status, group.as_str()), (200, "X25519"));
     }
 }

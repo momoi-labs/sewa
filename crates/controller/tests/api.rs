@@ -10,7 +10,7 @@ use http_body_util::BodyExt;
 use prost::Message;
 use serde_json::{Value, json};
 use sewa_approval::testing::Authenticator;
-use sewa_approval::{Outcome, Pinned, Signed};
+use sewa_approval::{Algorithm, Outcome, Pinned, Signed};
 use sewa_controller::install::AgentFiles;
 use sewa_controller::opamp::proto::{
     AgentDescription, AgentToServer, AnyValue, CustomMessage, KeyValue, RemoteConfigStatus,
@@ -18,7 +18,6 @@ use sewa_controller::opamp::proto::{
 };
 use sewa_controller::whois::{Identity, WhoIs, WhoIsFuture};
 use sewa_controller::{AppState, router, status};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -1091,15 +1090,18 @@ async fn reports_kept_while_offline_keep_their_time(pool: PgPool) {
 const RP_ID: &str = "controller.example";
 const ORIGIN: &str = "http://controller.example:8080";
 
+fn passkey() -> Authenticator {
+    Authenticator::generate(Algorithm::MlDsa87, 1)
+}
+
 async fn register_passkey(app: &Router, key: &Authenticator, origin: &str) -> (StatusCode, Value) {
     let (status, options) = json_call(app, ADMIN, "POST", "/api/passkeys/options", None).await;
     assert_eq!(status, StatusCode::OK, "{options}");
     assert_eq!(options["rp"]["id"], RP_ID);
-    assert_eq!(options["algorithm"], -7);
+    assert_eq!(options["algorithms"], json!([-49, -50, -48, -35, -257]));
     let challenge = sewa_approval::decode(options["challenge"].as_str().unwrap()).unwrap();
     let client_data = Authenticator::client_data("webauthn.create", &challenge, origin);
-    let mut authenticator_data = Sha256::digest(RP_ID.as_bytes()).to_vec();
-    authenticator_data.extend_from_slice(&[0x45, 0, 0, 0, 0]);
+    let authenticator_data = key.registration_data(RP_ID);
     json_call(
         app,
         ADMIN,
@@ -1108,8 +1110,7 @@ async fn register_passkey(app: &Router, key: &Authenticator, origin: &str) -> (S
         Some(json!({
             "name": "laptop",
             "credential_id": sewa_approval::encode(&key.id),
-            "public_key": key.public_key(),
-            "algorithm": -7,
+            "algorithm": key.algorithm().cose(),
             "authenticator_data": sewa_approval::encode(&authenticator_data),
             "client_data_json": sewa_approval::encode(&client_data),
         })),
@@ -1120,7 +1121,7 @@ async fn register_passkey(app: &Router, key: &Authenticator, origin: &str) -> (S
 #[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
 async fn passkeys_register_and_get_pinned_at_install(pool: PgPool) {
     let app = app(pool.clone());
-    let key = Authenticator::new(1);
+    let key = passkey();
     let (_, script) = call(
         &app,
         NODE,
@@ -1154,7 +1155,13 @@ async fn passkeys_register_and_get_pinned_at_install(pool: PgPool) {
     .await;
     let script = String::from_utf8(script).unwrap();
     assert!(script.contains(&key.public_key()), "{script}");
+    assert!(script.contains(r#""algorithm":-50"#), "{script}");
     assert!(script.contains(r#""rp_id":"controller.example""#));
+    let (status, approvers) = json_call(&app, NODE, "GET", "/approvers", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let approvers: Pinned = serde_json::from_value(approvers).unwrap();
+    assert_eq!(approvers.rp_id, RP_ID);
+    assert_eq!(approvers.keys, vec![key.approver("admin@example.com")]);
     let kinds: Vec<String> = sqlx::query_scalar("SELECT kind FROM events ORDER BY id")
         .fetch_all(&pool)
         .await
@@ -1324,7 +1331,7 @@ async fn a_sync_goes_to_the_agents_and_back(pool: PgPool) {
         (status, body),
         (StatusCode::CONFLICT, json!({ "error": "no_passkey" }))
     );
-    let key = Authenticator::new(1);
+    let key = passkey();
     register_passkey(&app, &key, ORIGIN).await;
 
     let (status, options) = json_call(&app, ADMIN, "POST", &approval_uri, None).await;
@@ -1473,9 +1480,10 @@ fn progress_message(
 
 async fn applying_host(app: &Router) -> (String, String, Uuid, String, Signed) {
     let (host, credential, instance) = planned_host(app, "build-1").await;
-    register_passkey(app, &Authenticator::new(1), ORIGIN).await;
+    let key = passkey();
+    register_passkey(app, &key, ORIGIN).await;
     let id = start_sync(app, json!([host])).await;
-    let (status, _) = approve_with(app, &id, &Authenticator::new(1), None).await;
+    let (status, _) = approve_with(app, &id, &key, None).await;
     assert_eq!(status, StatusCode::OK);
     let signed = sent_approval(app, &credential, instance).await.unwrap();
     (host, credential, instance, id, signed)
@@ -1580,6 +1588,30 @@ async fn a_host_disabled_while_applying_fails_its_row(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_passkey_from_before_0009_still_approves_as_es256(pool: PgPool) {
+    sewa_controller::MIGRATOR.run_to(8, &pool).await.unwrap();
+    let key = Authenticator::new(1);
+    sqlx::query(
+        "INSERT INTO passkeys (login, name, credential_id, public_key)
+         VALUES ('admin@example.com', 'old', $1, $2)",
+    )
+    .bind(&key.id)
+    .bind(key.stored_key())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sewa_controller::MIGRATOR.run(&pool).await.unwrap();
+    let app = app(pool.clone());
+    let (status, approvers) = json_call(&app, NODE, "GET", "/approvers", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(approvers["keys"][0]["algorithm"], -7);
+    let (host, _, _) = planned_host(&app, "build-1").await;
+    let id = start_sync(&app, json!([host])).await;
+    let (status, sync) = approve_with(&app, &id, &key, None).await;
+    assert_eq!(status, StatusCode::OK, "{sync}");
+}
+
+#[sqlx::test(migrations = false)]
 async fn migration_0008_keeps_rows_in_every_status(pool: PgPool) {
     sewa_controller::MIGRATOR.run_to(7, &pool).await.unwrap();
     let host: Uuid = sqlx::query_scalar("INSERT INTO hosts (name) VALUES ('m') RETURNING id")
@@ -1661,7 +1693,7 @@ async fn migration_0008_keeps_rows_in_every_status(pool: PgPool) {
 async fn a_signature_signs_once(pool: PgPool) {
     let app = app(pool.clone());
     let (host, credential, instance) = planned_host(&app, "build-1").await;
-    let key = Authenticator::new(1);
+    let key = passkey();
     register_passkey(&app, &key, ORIGIN).await;
     let id = start_sync(&app, json!([host])).await;
     let (_, options) = json_call(
@@ -1700,7 +1732,7 @@ async fn a_failed_or_replanned_host_is_signed_again(pool: PgPool) {
     let app = app(pool.clone());
     let (host, credential, instance) = planned_host(&app, "build-1").await;
     let (other, other_credential, other_instance) = planned_host(&app, "build-2").await;
-    let key = Authenticator::new(1);
+    let key = passkey();
     register_passkey(&app, &key, ORIGIN).await;
     let id = start_sync(&app, json!([host, other])).await;
     let (status, sync) = approve_with(&app, &id, &key, None).await;
@@ -1877,9 +1909,10 @@ async fn a_disabled_host_is_refused_keeps_its_history_and_enables_with_a_new_tok
     let app = app(pool.clone());
     let (host, credential, _) = planned_host(&app, "build-1").await;
     let (other, _, _) = planned_host(&app, "build-2").await;
-    register_passkey(&app, &Authenticator::new(1), ORIGIN).await;
+    let key = passkey();
+    register_passkey(&app, &key, ORIGIN).await;
     let signed = start_sync(&app, json!([host])).await;
-    approve_with(&app, &signed, &Authenticator::new(1), None).await;
+    approve_with(&app, &signed, &key, None).await;
     assert_eq!(get_sync(&app, &signed).await["hosts"][0]["step"], "waiting");
     let picked = start_sync(&app, json!([host])).await;
 
@@ -1989,9 +2022,10 @@ async fn deleting_a_host_removes_what_belongs_only_to_it(pool: PgPool) {
     let app = app(pool.clone());
     let (host, credential, _) = planned_host(&app, "build-1").await;
     let (other, other_credential, _) = planned_host(&app, "build-2").await;
-    register_passkey(&app, &Authenticator::new(1), ORIGIN).await;
+    let key = passkey();
+    register_passkey(&app, &key, ORIGIN).await;
     let shared = start_sync(&app, json!([host, other])).await;
-    approve_with(&app, &shared, &Authenticator::new(1), None).await;
+    approve_with(&app, &shared, &key, None).await;
     let solo = start_sync(&app, json!([host])).await;
     let other_events = events(&pool, &other).await;
 

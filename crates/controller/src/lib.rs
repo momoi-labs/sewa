@@ -93,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/files/{name}", get(install::serve_file))
         .route("/install", get(install::serve_script))
+        .route("/approvers", get(install::serve_approvers))
         .fallback(web::serve)
         .layer(middleware::from_fn(logging::http_middleware))
         .with_state(state)

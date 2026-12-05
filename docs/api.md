@@ -22,7 +22,7 @@ Errors from `/api` and `/v1/enroll` are JSON: `{"error": "<code>"}`.
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `invalid_name` | A host or role name is empty, longer than 63 characters, or has characters other than letters, digits, `-`, `_` and `.`. A passkey name is empty, longer than 64 characters, or has control characters. |
-| 400 | `unsupported_algorithm` | The passkey is not ES256 (COSE `-7`). |
+| 400 | `unsupported_algorithm` | The passkey's algorithm is not one the options offer. |
 | 400 | `invalid_passkey` | The passkey's key, credential id, authenticator data, or client data does not decode or check. |
 | 400 | `unknown_challenge` | The registration challenge is unknown, used, older than five minutes, or of another login. |
 | 400 | `wrong_origin` | The client data's origin is not `SEWA_PUBLIC_URL`. |
@@ -455,26 +455,46 @@ Returns a registration challenge, valid once for five minutes:
 
 ```json
 { "challenge": "<base64url>", "rp": { "id": "sewa.example.com", "name": "sewa" },
-  "user": { "id": "<base64url>", "name": "<login>" }, "algorithm": -7,
+  "user": { "id": "<base64url>", "name": "<login>" },
+  "algorithms": [-49, -50, -48, -35, -257],
   "exclude_credentials": ["<base64url>"] }
 ```
 
+`algorithms` lists the COSE algorithms a new passkey may use, in order of
+preference: ML-DSA-65, ML-DSA-87, ML-DSA-44, ES384, and RS256. ES256 is
+not offered. Passkeys registered as ES256 before keep working.
+
 ### `POST /api/passkeys`
 
-Takes the new credential, as the browser's `getPublicKey()`,
-`getPublicKeyAlgorithm()`, and `getAuthenticatorData()` return it, with
-bytes as unpadded base64url:
+Takes the new credential, as the browser's `getPublicKeyAlgorithm()` and
+`getAuthenticatorData()` return it, with bytes as unpadded base64url:
 
 ```json
-{ "name": "Laptop", "credential_id": "…", "public_key": "<SPKI DER>", "algorithm": -7,
+{ "name": "Laptop", "credential_id": "…", "algorithm": -49,
   "authenticator_data": "…", "client_data_json": "…" }
 ```
 
 The client data must be `webauthn.create` with a challenge from `options`
-and the origin; the authenticator data must carry the RP id hash and the
-user present flag. Returns `201` with the passkey. Records
-`passkey.registered`. A new passkey reaches an agent only when its install
-script runs again.
+and the origin. The controller reads the public key from the authenticator
+data, not from the browser:
+
+- the RP id hash matches, and the user present, user verified, and
+  attested credential data flags are set;
+- the attested credential ID is `credential_id`;
+- the COSE key has no repeated label and no label beyond its key type's
+  (an ML-DSA key has `kty` 7 and `pub`; an ES384 key is EC2 on P-384; an
+  RS256 key has a modulus of 2048 to 8192 bits and an odd exponent from
+  65537 up to 33 bits);
+- its `alg` is offered, and equals `algorithm` unless `algorithm` is 0 or
+  missing;
+- after the key, only the extensions map follows, and only when its flag
+  is set.
+
+The controller stores the algorithm with the key: the raw ML-DSA public
+key, or the SPKI DER of an ES384 or RS256 key. Returns `201` with the
+passkey. Records `passkey.registered`. A new passkey reaches an agent
+only when the agent pins it again, see
+[Refresh the pinned keys](#refresh-the-pinned-keys).
 
 ## Web app
 
@@ -521,11 +541,38 @@ The installer refuses root and asks for sudo itself, so the script lets
 the user run sudo without a password in `/etc/sudoers.d/sewa-homebrew`
 while it runs, and removes that file afterwards, also when it fails.
 
-The script holds every passkey of the moment, with the RP id and origin,
-and pipes them into `sewa-agent pin`, which stores them in
-`<state dir>/approvers.json` with mode 0600. Running the script again pins
-the keys of that moment. Nothing else adds keys: the controller cannot
-send keys over OpAMP. An agent with no pinned key applies nothing.
+The script holds every passkey of the moment, with its algorithm, the RP
+id, and the origin, and pipes them into `sewa-agent pin`, which stores
+them in `<state dir>/approvers.json` with mode 0600. The install token
+works once, so running the script again on an enrolled host fails before
+it pins anything. The controller cannot send keys over OpAMP. An agent
+with no pinned key applies nothing.
+
+### `GET /approvers`
+
+Returns the keys the install script pins, as JSON. Like `/install`, it
+needs no admin login:
+
+```json
+{ "rp_id": "sewa.example.com", "origin": "https://sewa.example.com",
+  "keys": [{ "id": "<base64url>", "public_key": "<base64url>", "login": "…",
+             "algorithm": -49 }] }
+```
+
+### Refresh the pinned keys
+
+To pin the keys of now on an enrolled host, keep its enrollment and run:
+
+- Linux: `sudo sewa-agent pin --from-controller`
+- macOS: `sudo -H -u <agent user> sewa-agent pin --from-controller`
+
+The agent reads the controller's address from its state directory, gets
+`/approvers` from it, checks every key, and replaces `approvers.json`.
+It pins every key the controller has, ES256 keys from before included.
+A key that does not load fails the command and keeps the old file. The
+running service reads the new file at its next approval, so it needs no
+restart. Without `--from-controller`, `pin` reads the same JSON from
+stdin.
 
 ### `GET /files/<name>`
 
@@ -664,7 +711,9 @@ config first. Then the agent:
    pinned, the client data is `webauthn.get` with the pinned origin and
    the SHA-256 of the approval's `signed_text` as challenge, the
    authenticator data has the RP id hash and the user present and user
-   verified flags, and the ES256 signature verifies;
+   verified flags, and the signature verifies with the pinned key's
+   algorithm: ML-DSA (pure, empty context) over the authenticator data
+   and the SHA-256 of the client data, or ES384, RS256, or ES256;
 2. finds its own line by its instance UID;
 3. checks that its `current` config has the signed config hash;
 4. plans `current` again and checks that the plan hash is the signed one.
