@@ -324,3 +324,51 @@ async fn a_spent_token_agent_refreshes_its_pins_and_takes_the_new_key(pool: PgPo
         sewa_approval::verify(&pinned, &signed.assertion, &signed.approval.challenge()).unwrap();
     assert_eq!(approver.algorithm, Algorithm::MlDsa87);
 }
+
+#[test]
+fn pin_from_controller_refuses_plain_http_and_changes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let legacy = Authenticator::new(9);
+    let pinned = Pinned {
+        rp_id: RP_ID.to_owned(),
+        origin: ORIGIN.to_owned(),
+        keys: vec![legacy.approver(LOGIN)],
+    };
+    std::fs::write(
+        state.path().join("server"),
+        "http://controller.example:8080\n",
+    )
+    .unwrap();
+    std::fs::write(state.path().join("credential"), "secret\n").unwrap();
+    std::fs::write(
+        state.path().join("approvers.json"),
+        serde_json::to_vec_pretty(&pinned).unwrap(),
+    )
+    .unwrap();
+    let files = || {
+        ["server", "credential", "approvers.json"]
+            .map(|name| std::fs::read(state.path().join(name)).unwrap())
+    };
+    let before = files();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sewa-agent"))
+        .args([
+            "--log-format=pretty",
+            "pin",
+            "--from-controller",
+            "--state-dir",
+        ])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "{log}");
+    assert!(
+        log.contains("http://controller.example:8080 does not use https"),
+        "{log}"
+    );
+    assert!(log.contains("pin from stdin"), "{log}");
+    assert_eq!(files(), before);
+}

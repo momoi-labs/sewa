@@ -574,6 +574,13 @@ running service reads the new file at its next approval, so it needs no
 restart. Without `--from-controller`, `pin` reads the same JSON from
 stdin.
 
+`--from-controller` refuses a controller address that is not https,
+unless its host is a loopback address (`127.0.0.0/8`, `::1`,
+`localhost`). It refuses before any request, and it leaves the
+enrollment and `approvers.json` unchanged. Over plain http, anyone on
+the path could swap the keys. In that case, pin from stdin with keys
+you got through a separately authenticated channel.
+
 ### `GET /files/<name>`
 
 Returns an agent binary.
