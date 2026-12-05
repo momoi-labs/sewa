@@ -65,7 +65,7 @@ const messages: Record<string, { title: string; body: string }> = {
   },
   unsupported_algorithm: {
     title: 'This passkey type is not supported',
-    body: 'Agents check ES256 passkeys only. Use another authenticator, such as a phone or a security key.',
+    body: 'Agents check ML-DSA, ES384, and RS256 passkeys only. Use an authenticator that creates one of them, such as 1Password 8.12.48 or later.',
   },
   invalid_passkey: {
     title: 'The passkey was not saved',
@@ -85,7 +85,7 @@ const messages: Record<string, { title: string; body: string }> = {
   },
   no_passkey: {
     title: 'You have no passkey',
-    body: 'Add a passkey on the Passkeys page, then run the install script on each host again so its agent trusts it.',
+    body: 'Add a passkey on the Passkeys page, then run sewa-agent pin --from-controller on each host so its agent trusts it.',
   },
   nothing_to_approve: {
     title: 'Nothing to sign',

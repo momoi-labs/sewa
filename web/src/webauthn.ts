@@ -45,7 +45,7 @@ export async function createPasskey(options: PasskeyOptions, name: string): Prom
         challenge: decode(options.challenge),
         rp: options.rp,
         user: { id: decode(options.user.id), name: options.user.name, displayName: options.user.name },
-        pubKeyCredParams: [{ type: 'public-key', alg: options.algorithm }],
+        pubKeyCredParams: options.algorithms.map((alg) => ({ type: 'public-key', alg })),
         excludeCredentials: options.exclude_credentials.map((id) => ({ type: 'public-key', id: decode(id) })),
         authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
         attestation: 'none',
@@ -53,19 +53,17 @@ export async function createPasskey(options: PasskeyOptions, name: string): Prom
     })) as PublicKeyCredential | null;
     if (!credential) throw new PasskeyFailure('cancelled');
     const response = credential.response as AuthenticatorAttestationResponse;
-    const publicKey = response.getPublicKey();
-    if (!publicKey || response.getPublicKeyAlgorithm() !== options.algorithm) {
-      throw new PasskeyFailure('unsupported');
-    }
     return {
       name,
       credential_id: encode(credential.rawId),
-      public_key: encode(publicKey),
-      algorithm: response.getPublicKeyAlgorithm(),
+      algorithm: response.getPublicKeyAlgorithm?.() ?? 0,
       authenticator_data: encode(response.getAuthenticatorData()),
       client_data_json: encode(response.clientDataJSON),
     };
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotSupportedError') {
+      throw new PasskeyFailure('no_algorithm');
+    }
     throw failure(error);
   }
 }
