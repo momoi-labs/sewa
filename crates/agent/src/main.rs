@@ -1,8 +1,10 @@
 use std::io::Read;
+use std::net::{IpAddr, Ipv6Addr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use ureq::http::Uri;
 
 mod logging;
 mod native;
@@ -185,12 +187,37 @@ fn enroll(args: EnrollArgs) -> Result<(), String> {
 
 const KEYS_LIMIT: u64 = 1024 * 1024;
 
+fn keys_url(server: &str) -> Option<Uri> {
+    let uri: Uri = format!("{server}/approvers").parse().ok()?;
+    let host = uri.host()?;
+    let loopback = match host.strip_prefix('[') {
+        Some(bracketed) => bracketed
+            .strip_suffix(']')
+            .and_then(|ip| ip.parse::<Ipv6Addr>().ok())
+            .is_some_and(|ip| ip.is_loopback()),
+        None => {
+            host.eq_ignore_ascii_case("localhost")
+                || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        }
+    };
+    match uri.scheme_str() {
+        Some(scheme) if scheme.eq_ignore_ascii_case("https") => Some(uri),
+        Some(scheme) if scheme.eq_ignore_ascii_case("http") && loopback => Some(uri),
+        _ => None,
+    }
+}
+
 fn controller_keys(state: &State) -> Result<String, String> {
     let (server, _) = state
         .enrollment()
         .map_err(|error| format!("not enrolled ({error}); run sewa-agent enroll first"))?;
+    let url = keys_url(&server).ok_or_else(|| {
+        format!(
+            "the stored server {server} does not use https, so anyone on the path could swap the keys; pin from stdin with keys you got through a separately authenticated channel instead"
+        )
+    })?;
     let mut response = opamp::http_agent()
-        .get(format!("{server}/approvers"))
+        .get(url)
         .call()
         .map_err(|error| format!("cannot reach {server}: {error}"))?;
     let status = response.status().as_u16();
@@ -313,12 +340,39 @@ mod tests {
 
     use clap::{CommandFactory, Parser};
 
-    use super::{Cli, LogFormat, json_string};
+    use super::{Cli, LogFormat, json_string, keys_url};
 
     #[test]
     fn quotes_json() {
         assert_eq!(json_string(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(json_string("a\nb"), r#""a\u000ab""#);
+    }
+
+    #[test]
+    fn keys_come_only_over_https_or_loopback() {
+        for server in [
+            "https://controller.example",
+            "HTTPS://controller.example:8443/",
+            "http://127.0.0.1:8080",
+            "http://127.9.0.1",
+            "http://localhost:8080/sewa",
+            "http://[::1]:8080",
+        ] {
+            assert!(keys_url(server).is_some(), "{server}");
+        }
+        for server in [
+            "http://controller.example:8080",
+            "http://100.64.0.1:8080",
+            "http://127.0.0.1@controller.example",
+            "http://localhost.controller.example",
+            "http://[::2]:8080",
+            "http://[::1",
+            "http://[127.0.0.1]",
+            "ftp://127.0.0.1",
+            "controller.example",
+        ] {
+            assert!(keys_url(server).is_none(), "{server}");
+        }
     }
 
     #[test]

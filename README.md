@@ -42,7 +42,10 @@ ML-DSA. ES256 passkeys registered before keep working. To move a fleet:
    not do this, because its token works once. Run
    `sudo sewa-agent pin --from-controller` on Linux, or
    `sudo -H -u <agent user> sewa-agent pin --from-controller` on macOS.
-   The host keeps its enrollment and keeps its ES256 keys pinned. See
+   The host keeps its enrollment and keeps its ES256 keys pinned. The
+   refresh works only when the host enrolled over https, or over http to
+   a loopback address. Otherwise, pin from stdin with keys you got through
+   a separately authenticated channel. See
    [docs/api.md](docs/api.md#refresh-the-pinned-keys).
 
 ## What sewa will do
