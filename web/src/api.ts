@@ -326,14 +326,13 @@ export type PasskeyOptions = {
   challenge: string;
   rp: { id: string; name: string };
   user: { id: string; name: string };
-  algorithm: number;
+  algorithms: number[];
   exclude_credentials: string[];
 };
 
 export type PasskeyRegistration = {
   name: string;
   credential_id: string;
-  public_key: string;
   algorithm: number;
   authenticator_data: string;
   client_data_json: string;

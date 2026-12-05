@@ -8,6 +8,10 @@ const messages: Record<string, { title: string; body: string }> = {
     title: 'This browser cannot use passkeys here',
     body: 'Passkeys need HTTPS or localhost and a browser that supports them. Open the web app at its HTTPS address.',
   },
+  no_algorithm: {
+    title: 'This authenticator cannot create a passkey that agents check',
+    body: 'Agents check ML-DSA, ES384, and RS256 passkeys only, and this authenticator offers none of them. Use one that does, such as 1Password 8.12.48 or later.',
+  },
   cancelled: {
     title: 'The passkey prompt closed',
     body: 'The browser got no answer from an authenticator. Try again and confirm on the device.',

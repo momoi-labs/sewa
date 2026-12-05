@@ -91,8 +91,7 @@ function authenticator() {
     rawId: new Uint8Array([7]).buffer,
     response: {
       clientDataJSON: new Uint8Array([8]).buffer,
-      getPublicKey: () => new Uint8Array([10]).buffer,
-      getPublicKeyAlgorithm: () => -7,
+      getPublicKeyAlgorithm: () => -49,
       getAuthenticatorData: () => new Uint8Array([11]).buffer,
     },
   }));
@@ -860,7 +859,7 @@ describe('passkeys', () => {
           challenge: encode(new Uint8Array([1])),
           rp: { id: 'controller.example', name: 'sewa' },
           user: { id: encode(new Uint8Array([2])), name: 'admin' },
-          algorithm: -7,
+          algorithms: [-49, -50, -48, -35, -257],
           exclude_credentials: [],
         },
       },
@@ -873,16 +872,48 @@ describe('passkeys', () => {
     await user.click(screen.getByRole('button', { name: 'Create passkey' }));
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/api/passkeys')).toBe(true));
     const request = create.mock.calls[0] as unknown as [CredentialCreationOptions];
-    expect(request[0].publicKey!.pubKeyCredParams).toEqual([{ type: 'public-key', alg: -7 }]);
+    expect(request[0].publicKey!.pubKeyCredParams).toEqual([
+      { type: 'public-key', alg: -49 },
+      { type: 'public-key', alg: -50 },
+      { type: 'public-key', alg: -48 },
+      { type: 'public-key', alg: -35 },
+      { type: 'public-key', alg: -257 },
+    ]);
     expect(request[0].publicKey!.authenticatorSelection?.userVerification).toBe('required');
     expect(calls.find((call) => call.path === '/api/passkeys' && call.method === 'POST')?.body).toEqual({
       name: 'Laptop',
       credential_id: encode(new Uint8Array([7])),
-      public_key: encode(new Uint8Array([10])),
-      algorithm: -7,
+      algorithm: -49,
       authenticator_data: encode(new Uint8Array([11])),
       client_data_json: encode(new Uint8Array([8])),
     });
+  });
+
+  it('says when the authenticator supports no offered algorithm', async () => {
+    const user = userEvent.setup();
+    const { create } = authenticator();
+    create.mockRejectedValueOnce(new DOMException('no algorithm', 'NotSupportedError'));
+    const calls = mockApi({
+      'GET /api/passkeys': { status: 200, body: [] },
+      'POST /api/passkeys/options': {
+        status: 200,
+        body: {
+          challenge: encode(new Uint8Array([1])),
+          rp: { id: 'controller.example', name: 'sewa' },
+          user: { id: encode(new Uint8Array([2])), name: 'admin' },
+          algorithms: [-49, -50, -48, -35, -257],
+          exclude_credentials: [],
+        },
+      },
+    });
+    renderRoute('/passkeys');
+    await user.click((await screen.findAllByRole('button', { name: 'Add a passkey' }))[0]!);
+    await user.type(await screen.findByRole('textbox', { name: /Name/ }), 'Laptop');
+    await user.click(screen.getByRole('button', { name: 'Create passkey' }));
+    expect(
+      await screen.findByText('This authenticator cannot create a passkey that agents check'),
+    ).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'POST' && call.path === '/api/passkeys')).toBe(false);
   });
 });
 

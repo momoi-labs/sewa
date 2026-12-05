@@ -42,7 +42,7 @@ function AddPasskeyForm({ onClose }: { onClose: () => void }) {
     onSuccess: async (passkey) => {
       await queryClient.invalidateQueries({ queryKey: passkeysQuery.queryKey });
       onClose();
-      toast('success', 'Passkey added', `Run the install script on each host again so its agent trusts ${passkey.name}.`);
+      toast('success', 'Passkey added', `Run sewa-agent pin --from-controller on each host so its agent trusts ${passkey.name}.`);
     },
   });
   const code = mutation.error instanceof ApiFailure ? mutation.error.code : null;
