@@ -16,7 +16,7 @@ run = [
   "npm --prefix web run lint",
   "npm --prefix web run typecheck",
   "npm --prefix web test",
-  "npm --prefix web exec -- vite build",
+  "cd web && npm exec -- vite build",
 ]
 
 [env]
