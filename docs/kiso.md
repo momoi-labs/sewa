@@ -96,12 +96,14 @@ contract disagree, the contract wins and this file has a bug.
     it fits the square by width. The lockup is `--size-control-sm * 1283 / 1469`
     high (viewBox `24 24 4387.4 1283`), so its cat has the symbol's size.
     The cat does not move or resize when the sidebar collapses.
-  - Kiso's brand inset assumes a `--size-control-xs` mark. The product sets
-    `--app-shell-brand-inset` to `(--size-touch-min + 2 * --spacing-md - 1px -
-    --size-control-sm) / 2`. The 1px is the rail border.
-  - The sidebar bar has the accent surface and a 3px `--color-primary` stripe
-    at the bottom, an inset box-shadow, because Kiso has no 3px token. The
-    bar pads its bottom by the stripe, open and in the rail.
+  - Kiso sets `--app-shell-brand-inset` and uses it for the brand and the nav
+    icons. The product still sets it to `(--size-touch-min + 2 *
+    --spacing-md - 1px - --size-control-sm) / 2`, the value Kiso has today.
+    The 1px is the rail border.
+  - Kiso draws the sidebar bar with the accent surface and a
+    `--color-primary` stripe at the bottom, and pads the bar's bottom by the
+    stripe, open and in the rail. Kiso's stripe is 2px. The product sets
+    `--app-shell-brand-stripe: 3px` on `.app-shell[data-shell-layout]`.
   - Open sidebar: the lockup alone. Rail: the symbol (`brandMark`). Phone
     header: the symbol alone, because Kiso shows `brandMark` there. Drawer:
     the lockup with the address.
@@ -109,9 +111,8 @@ contract disagree, the contract wins and this file has a bug.
     (`--app-shell-bar-height`), because Kiso's `shellLayout` sets it from
     1024 px only.
 - The nav icons keep their x when the sidebar collapses, also during the
-  animation. Kiso centers the icon in the rail, which follows the sidebar
-  width and puts the icon 10px from the open position. `product.css` anchors
-  `.nav-item.sidebar-link-with-icon` at the start in both states, from
+  animation. Kiso anchors `.nav-item.sidebar-link-with-icon` at the start
+  from 1024 px. `product.css` keeps the same rule in both states, from
   1024 px only so the phone drawer stays as Kiso draws it, with
   `padding-inline-start` of `--app-shell-brand-inset + (--size-control-sm -
   --size-icon-md) / 2 - --spacing-sm`, so the icon's center is the cat's
