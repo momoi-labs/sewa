@@ -5,7 +5,7 @@
    product; this shows about a dozen lines and scrolls the rest. */
 .apply-log { max-block-size: calc(var(--spacing-4xl) * 5); }
 
-.app-shell { --bar-height: var(--app-shell-bar-height); --console-stripe: 3px; }
+.app-shell { --bar-height: var(--app-shell-bar-height); }
 .topbar .theme-row { padding: var(--spacing-sm); }
 .brand-symbol { display: block; width: var(--size-control-sm); height: var(--size-control-sm); flex: none; }
 .brand-symbol img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -25,12 +25,10 @@
   font-family: var(--font-mono); font-size: var(--type-size-metadata); color: var(--color-muted-foreground);
   text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
 }
-.app-shell .sidebar-header { background: var(--color-accent-surface); box-shadow: inset 0 calc(-1 * var(--console-stripe)) 0 var(--color-primary); }
 .app-shell[data-shell-layout] {
+  --app-shell-brand-stripe: 3px;
   --app-shell-brand-inset: calc((var(--size-touch-min) + 2 * var(--spacing-md) - 1px - var(--size-control-sm)) / 2);
 }
-.app-shell[data-shell-layout] > .sidebar > .sidebar-header,
-.app-shell[data-shell-layout] > .sidebar[data-collapsed="true"] > .sidebar-header-collapsible { padding-block-end: var(--console-stripe); }
 @media (min-width: 1024px) {
   .sidebar .nav-item.sidebar-link-with-icon,
   .sidebar[data-collapsed="true"] .nav-item.sidebar-link-with-icon {
