@@ -6,7 +6,7 @@ contract disagree, the contract wins and this file has a bug.
 
 ## Contracts
 
-- Package: `@momoi-labs/kiso-react` 0.32.0 and `@momoi-labs/kiso` 1.10.0 in
+- Package: `@momoi-labs/kiso-react` 0.41.0 and `@momoi-labs/kiso` 1.20.0 in
   `web/`.
 - Contracts: `web/node_modules/@momoi-labs/kiso/kiso/`. Start at `AGENTS.md`.
 
@@ -16,7 +16,7 @@ contract disagree, the contract wins and this file has a bug.
 | --- | --- |
 | Screens | `web/src/hosts/`, `web/src/desired/`, `web/src/sync/`, `web/src/passkeys/` |
 | Product components | `web/src/components/`, `web/src/hosts/`, `web/src/desired/`, `web/src/sync/`, `web/src/passkeys/` |
-| Product CSS | `web/src/product.css`: only what Kiso leaves to the product: a LogView height, the logo, the bar stripe and the brand inset, the numbered form steps, the edge-to-edge EmptyState in a list Card and the FormActions corners in a form Card, the roles list on a host's desired state, the full-width new sync form, the host picker layout, the role item tables (the full-width role form and the phone cards, see Exceptions), the sync plan tables, the wrapping step row, and the sync run's tab row, status filter, host list, detail and activity feed. `web/src/components/ErrorPage.css` sizes the error illustration. |
+| Product CSS | `web/src/product.css`: only what Kiso leaves to the product: a LogView height, the logo, the bar stripe and the brand inset, the numbered form steps, the edge-to-edge EmptyState in a list Card, the roles list on a host's desired state, the full-width new sync form, the host picker layout, the role item tables (the full-width role form and the phone cards, see Exceptions), the sync plan tables, the wrapping step row, and the sync run's tab row, status filter, host list, detail and activity feed. `web/src/components/ErrorPage.css` sizes the error illustration. |
 
 ## Product components
 
@@ -48,6 +48,9 @@ contract disagree, the contract wins and this file has a bug.
 
 - The appearance attributes on `<html>` in `web/index.html` are the
   product's Kiso config. Change them there only.
+- Kiso's stylesheet loads no fonts. `web/index.html` loads Inter and
+  JetBrains Mono from Google Fonts with a `<link>` in the head, after the
+  theme script, so the theme still applies before first paint.
 - `data-theme` is always `light` or `dark`. `web/public/theme.js` sets it
   before first paint from the saved choice, or from the OS mode when the
   choice is "system".
@@ -100,8 +103,8 @@ contract disagree, the contract wins and this file has a bug.
     at the bottom, an inset box-shadow, because Kiso has no 3px token. The
     bar pads its bottom by the stripe, open and in the rail.
   - Open sidebar: the lockup alone. Rail: the symbol (`brandMark`). Phone
-    header: the symbol, plus the address in mono up to 720 px. Drawer: the
-    lockup with the address.
+    header: the symbol alone, because Kiso shows `brandMark` there. Drawer:
+    the lockup with the address.
   - Below 1024 px the shell bar keeps one fixed height, as above 1024 px
     (`--app-shell-bar-height`), because Kiso's `shellLayout` sets it from
     1024 px only.
@@ -125,11 +128,10 @@ contract disagree, the contract wins and this file has a bug.
   truncating, links to the app root), the list page, and on a host, role or sync run the
   record's name as `BreadcrumbPage`. It never wraps (`flex-wrap: nowrap`, the first and last item
   can shrink, the last one ellipsizes). Below 720 px only the current page
-  shows, and the address stays next to the symbol in the phone header. There
+  shows, next to the symbol, and the address is in the drawer only. There
   the page name has a cap (the smaller of 7rem and 16vw, then it
-  ellipsizes) and never shrinks below it, and the address shrinks first,
-  down to the symbol. The "Theme" label is hidden there to leave room for the address. From
-  720 px the address is in the breadcrumb only. At 1024 px and above the
+  ellipsizes) and never shrinks below it. The "Theme" label is hidden
+  there. From 720 px the address is in the breadcrumb. At 1024 px and above the
   sidebar bar has the lockup alone. The host and role pages no longer render
   their own breadcrumb. The sync run page still does, and `product.css`
   hides any breadcrumb inside `.page`, so the header is the only path.
