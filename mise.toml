@@ -19,6 +19,42 @@ run = [
   "cd web && npm exec -- vite build",
 ]
 
+[tasks.web-build]
+description = "Build the web app into web/dist"
+sources = [
+  "web/package.json",
+  "web/package-lock.json",
+  "web/index.html",
+  "web/tsconfig*.json",
+  "web/vite.config.ts",
+  "web/src/**/*",
+  "web/public/**/*",
+]
+outputs = ["web/dist/index.html"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+cd web
+npm install --no-audit --no-fund >/dev/null
+npm run build
+"""
+
+[tasks."stack:build"]
+depends = ["web-build"]
+run = ["docker image inspect postgres:19 >/dev/null 2>&1 || docker pull postgres:19", "cargo build -p sewa-controller"]
+
+[tasks."stack:serve"]
+run = "exec node scripts/stack/server.cjs serve"
+
+[tasks."stack:login"]
+run = "node scripts/stack/browser.cjs login"
+
+[tasks."stack:smoke"]
+run = "node scripts/stack/browser.cjs smoke"
+
+[tasks."stack:down"]
+run = "node scripts/stack/server.cjs down"
+
 [env]
 # The PostgreSQL of compose.yml, for the controller's tests.
 DATABASE_URL = "postgres://sewa:sewa@127.0.0.1:55441/sewa"
