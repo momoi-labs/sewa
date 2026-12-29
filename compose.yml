@@ -5,7 +5,7 @@
 # address pools otherwise. The credentials are for this machine only.
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     network_mode: host
     command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=55441"]
     environment:

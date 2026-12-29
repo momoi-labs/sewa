@@ -1,25 +1,30 @@
-name: Rust
+name: CI
 
+# Draft pull requests do not run: mark one ready for review when it is done.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # The Version workflow runs CI on its version PR.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
+  rust:
     name: Format, lint, and test
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # The controller's tests need PostgreSQL, at the address mise.toml gives.
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_USER: sewa
           POSTGRES_PASSWORD: sewa
@@ -40,3 +45,23 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  web:
+    name: Lint, typecheck, test, and build
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vite build

@@ -1,0 +1,79 @@
+name: Version
+
+# Changesets keeps one version PR open on main. Merging it tags the version
+# and calls the release workflow to publish packages with GoReleaser.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: changesets-main
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Open or update the version PR
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          version: npm run version:packages
+          title: "chore: release sewa"
+          commit: "chore: release sewa"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Bot-created PRs do not trigger pull_request workflows with this token.
+      - name: Run CI on the version PR
+        if: steps.changesets.outputs.pullRequestNumber != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref changeset-release/main
+
+      # With no changeset left, main holds a released version: tag it so the
+      # release workflow builds and publishes the GitHub release.
+      - name: Tag the merged version
+        id: tag
+        if: steps.changesets.outputs.hasChangesets == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-version.mjs check
+          version="$(node -p 'require("./package.json").version')"
+          tag="v$version"
+          if [ "$version" = "0.0.0" ] || git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "Nothing to release for $version."
+            exit 0
+          fi
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # A tag pushed with GITHUB_TOKEN does not trigger other workflows, so this
+  # calls the release workflow directly.
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    permissions:
+      contents: write

@@ -1,0 +1,12 @@
+{
+  "name": "sewa",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "changeset": "changeset",
+    "version:packages": "changeset version && node scripts/release-version.mjs sync && npm install --package-lock-only --ignore-scripts"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.0.3"
+  }
+}

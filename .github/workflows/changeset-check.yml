@@ -1,0 +1,33 @@
+name: Changeset
+
+# A pull request that changes what ships in a release must add a changeset,
+# so the release notes cannot miss it. The no-changeset label skips the
+# check for changes users do not see.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changeset-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changeset:
+    name: Changeset
+    # The version PR consumes the changesets instead of adding one.
+    if: >-
+      ${{ !contains(github.event.pull_request.labels.*.name, 'no-changeset') &&
+      github.head_ref != 'changeset-release/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # A pull request checks out its merge commit, whose first parent is the
+      # base.
+      - run: scripts/check-changeset.sh HEAD^1 HEAD
