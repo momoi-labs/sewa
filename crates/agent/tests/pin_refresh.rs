@@ -11,7 +11,7 @@ use sewa_controller::install::AgentFiles;
 use sewa_controller::opamp::proto::{
     AgentDescription, AgentToServer, AnyValue, CustomMessage, KeyValue, ServerToAgent, any_value,
 };
-use sewa_controller::whois::{Identity, WhoIs, WhoIsFuture};
+use sewa_controller::whois::{Identity, Peer, WhoIs, WhoIsFuture};
 use sewa_controller::{AppState, router};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -23,7 +23,7 @@ const LOGIN: &str = "admin@example.com";
 struct Loopback;
 
 impl WhoIs for Loopback {
-    fn whois(&self, peer: SocketAddr) -> WhoIsFuture<'_> {
+    fn whois(&self, peer: Peer) -> WhoIsFuture<'_> {
         let identity = peer.ip().is_loopback().then(|| Identity {
             login: LOGIN.to_owned(),
             node: "node-1".to_owned(),
@@ -44,6 +44,7 @@ impl Controller {
             admins: Arc::new(vec![LOGIN.to_owned()]),
             public_url: ORIGIN.to_owned(),
             agent_files: Arc::new(AgentFiles::default()),
+            trusted_proxies: Arc::new(Vec::new()),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

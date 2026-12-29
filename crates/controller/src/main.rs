@@ -6,7 +6,7 @@ use anyhow::Context;
 use clap::Parser;
 use sewa_controller::install::AgentFiles;
 use sewa_controller::logging::{LogFormat, SERVICE_NAME, init_logging};
-use sewa_controller::whois::Tailscale;
+use sewa_controller::whois::{IpNet, Tailscale};
 use sewa_controller::{AppState, MIGRATOR, router, status};
 
 #[derive(Parser)]
@@ -65,6 +65,15 @@ struct Args {
 
     #[arg(
         long,
+        env = "SEWA_TRUST_PROXY",
+        value_delimiter = ',',
+        value_parser = IpNet::parse,
+        help = "Proxy IP addresses or CIDRs whose X-Forwarded-For header is trusted for Tailscale WhoIs."
+    )]
+    trust_proxy: Vec<IpNet>,
+
+    #[arg(
+        long,
         value_enum,
         env = "SEWA_LOG_FORMAT",
         default_value_t = LogFormat::Json,
@@ -113,6 +122,7 @@ async fn main() -> anyhow::Result<()> {
         admins: Arc::new(admins),
         public_url: args.public_url,
         agent_files: Arc::new(agent_files),
+        trusted_proxies: Arc::new(args.trust_proxy),
     };
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
@@ -191,5 +201,26 @@ mod tests {
             .find(|arg| arg.get_id() == "log_format")
             .unwrap();
         assert_eq!(arg.get_env(), Some(OsStr::new("SEWA_LOG_FORMAT")));
+    }
+
+    #[test]
+    fn trust_proxy_defaults_empty_and_parses_list() {
+        let parsed = Args::try_parse_from(base_args()).unwrap();
+        assert!(parsed.trust_proxy.is_empty());
+
+        let mut proxy_args = base_args();
+        proxy_args.extend(["--trust-proxy", "127.0.0.1,::1,172.16.0.0/12"]);
+        let parsed = Args::try_parse_from(proxy_args).unwrap();
+        assert_eq!(parsed.trust_proxy.len(), 3);
+        assert!(parsed.trust_proxy[0].contains("127.0.0.1".parse().unwrap()));
+        assert!(parsed.trust_proxy[1].contains("::1".parse().unwrap()));
+        assert!(parsed.trust_proxy[2].contains("172.18.0.1".parse().unwrap()));
+
+        let command = Args::command();
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == "trust_proxy")
+            .unwrap();
+        assert_eq!(arg.get_env(), Some(OsStr::new("SEWA_TRUST_PROXY")));
     }
 }

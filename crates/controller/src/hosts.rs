@@ -1,7 +1,7 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -12,10 +12,20 @@ use uuid::Uuid;
 use crate::error::{ApiResult, Failure};
 use crate::events::About;
 use crate::status::{Status, status};
-use crate::whois::Identity;
+use crate::whois::{Identity, Peer};
 use crate::{AppState, desired, events, install, roles, secret, syncs};
 
 pub const TOKEN_LIFETIME: Duration = Duration::hours(1);
+
+fn forwarded_ip(headers: &HeaderMap) -> Option<Result<IpAddr, ()>> {
+    let raw = headers.get_all("x-forwarded-for").iter().next_back()?;
+    let value = match raw.to_str() {
+        Ok(value) => value,
+        Err(_) => return Some(Err(())),
+    };
+    let entry = value.rsplit(',').next().map(str::trim).unwrap_or_default();
+    Some(entry.parse::<IpAddr>().map_err(|_| ()))
+}
 
 pub fn identify<'a>(
     state: &'a AppState,
@@ -24,14 +34,25 @@ pub fn identify<'a>(
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(peer)| *peer);
+        .and_then(|ConnectInfo(addr)| {
+            if state
+                .trusted_proxies
+                .iter()
+                .any(|net| net.contains(addr.ip()))
+            {
+                match forwarded_ip(request.headers()) {
+                    Some(Ok(ip)) => Some(Peer::Ip(ip)),
+                    Some(Err(())) => None,
+                    None => Some(Peer::Socket(*addr)),
+                }
+            } else {
+                Some(Peer::Socket(*addr))
+            }
+        });
     identify_peer(state, peer)
 }
 
-async fn identify_peer(
-    state: &AppState,
-    peer: Option<SocketAddr>,
-) -> ApiResult<crate::whois::Identity> {
+async fn identify_peer(state: &AppState, peer: Option<Peer>) -> ApiResult<crate::whois::Identity> {
     let peer = peer.ok_or(Failure::new(StatusCode::FORBIDDEN, "not_tailnet"))?;
     match state.whois.whois(peer).await {
         Ok(Some(identity)) => Ok(identity),
