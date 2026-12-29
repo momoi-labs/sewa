@@ -14,6 +14,7 @@ socket. There is no way to turn this check off.
 | `SEWA_ADMINS` | Comma-separated Tailscale login names allowed to call `/api`. |
 | `SEWA_AGENT_DIR` | Directory with the agent binaries, as built by `dev/agent-files.sh`. |
 | `SEWA_TAILSCALE_SOCKET` | tailscaled socket. Default `/var/run/tailscale/tailscaled.sock`. |
+| `SEWA_TRUST_PROXY` | Comma-separated proxy IP addresses or CIDRs (for example `127.0.0.1,::1` behind `tailscale serve`) whose rightmost `X-Forwarded-For` IP is passed to Tailscale WhoIs. Empty (disabled) by default. |
 
 ## Errors
 

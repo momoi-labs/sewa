@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
 use crate::install::AgentFiles;
-use crate::whois::WhoIs;
+use crate::whois::{IpNet, WhoIs};
 
 pub mod desired;
 pub mod drift;
@@ -36,6 +36,7 @@ pub struct AppState {
     pub admins: Arc<Vec<String>>,
     pub public_url: String,
     pub agent_files: Arc<AgentFiles>,
+    pub trusted_proxies: Arc<Vec<IpNet>>,
 }
 
 impl FromRef<AppState> for Arc<AgentFiles> {

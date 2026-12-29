@@ -16,7 +16,7 @@ use sewa_controller::opamp::proto::{
     AgentDescription, AgentToServer, AnyValue, CustomMessage, KeyValue, RemoteConfigStatus,
     ServerToAgent, ServerToAgentFlags, any_value,
 };
-use sewa_controller::whois::{Identity, WhoIs, WhoIsFuture};
+use sewa_controller::whois::{Identity, IpNet, Peer, WhoIs, WhoIsFuture};
 use sewa_controller::{AppState, router, status};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -30,7 +30,7 @@ const OFF_TAILNET: &str = "198.51.100.1:50000";
 struct FakeWhoIs(HashMap<std::net::IpAddr, Identity>);
 
 impl WhoIs for FakeWhoIs {
-    fn whois(&self, peer: SocketAddr) -> WhoIsFuture<'_> {
+    fn whois(&self, peer: Peer) -> WhoIsFuture<'_> {
         let identity = self.0.get(&peer.ip()).cloned();
         Box::pin(async move { Ok(identity) })
     }
@@ -44,6 +44,10 @@ fn identity(login: &str, node: &str) -> Identity {
 }
 
 fn app(pool: PgPool) -> Router {
+    app_with_proxies(pool, Vec::new())
+}
+
+fn app_with_proxies(pool: PgPool, trusted_proxies: Vec<IpNet>) -> Router {
     let ip = |address: &str| address.parse::<SocketAddr>().unwrap().ip();
     let whois = FakeWhoIs(HashMap::from([
         (ip(ADMIN), identity("admin@example.com", "laptop")),
@@ -58,6 +62,7 @@ fn app(pool: PgPool) -> Router {
         agent_files: Arc::new(
             AgentFiles::default().with_binary("x86_64-unknown-linux-musl", b"agent"),
         ),
+        trusted_proxies: Arc::new(trusted_proxies),
     })
 }
 
@@ -2336,4 +2341,71 @@ async fn router_pretty_format_emits_single_line_non_json(pool: PgPool) {
     assert!(lines[0].contains("http request completed"));
     assert!(lines[0].contains("url.path"));
     assert!(lines[0].contains("/api/instance"));
+}
+
+#[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
+async fn trust_proxy_uses_rightmost_forwarded_ip_only_from_trusted_peers(pool: PgPool) {
+    let direct = app(pool.clone());
+    let spoofed = Request::get("/api/hosts")
+        .header("x-forwarded-for", "192.0.2.1")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&direct, "127.0.0.1:41000", spoofed).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let proxied = app_with_proxies(
+        pool,
+        vec![
+            IpNet::parse("127.0.0.1").unwrap(),
+            IpNet::parse("::1").unwrap(),
+        ],
+    );
+
+    let request = Request::get("/api/hosts")
+        .header("x-forwarded-for", "192.0.2.1")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&proxied, "127.0.0.1:41000", request).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let chained = Request::get("/api/hosts")
+        .header("x-forwarded-for", "198.51.100.1, 192.0.2.1")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&proxied, "127.0.0.1:41000", chained).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let spoofed_chain = Request::get("/api/hosts")
+        .header("x-forwarded-for", "192.0.2.1, 198.51.100.1")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&proxied, "127.0.0.1:41000", spoofed_chain).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let malformed = Request::get("/api/hosts")
+        .header("x-forwarded-for", "not-an-ip")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&proxied, "127.0.0.1:41000", malformed).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let missing = Request::get("/api/hosts").body(Body::empty()).unwrap();
+    let (status, _) = call(&proxied, "127.0.0.1:41000", missing).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let untrusted = Request::get("/api/hosts")
+        .header("x-forwarded-for", "192.0.2.1")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(&proxied, OFF_TAILNET, untrusted).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (_, token) = create_host(&proxied, "proxied-node").await;
+    let enroll_req = Request::post("/v1/enroll")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", "192.0.2.3")
+        .body(Body::from(json!({ "token": token }).to_string()))
+        .unwrap();
+    let (status, _) = call(&proxied, "[::1]:41000", enroll_req).await;
+    assert_eq!(status, StatusCode::OK);
 }
