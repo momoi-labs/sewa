@@ -1,0 +1,36 @@
+name: Migrations
+
+on:
+  pull_request:
+    paths:
+      - crates/controller/migrations/**
+      - .squawk.toml
+      - mise.toml
+      - .github/workflows/migrations.yml
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint with Squawk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: github:sbdchd/squawk
+      - run: >-
+          squawk upload-to-github
+          --fail-on-violations
+          --no-error-on-unmatched-pattern
+          --github-repo-owner "${GITHUB_REPOSITORY_OWNER}"
+          --github-repo-name "${GITHUB_REPOSITORY#*/}"
+          --github-pr-number "${PR_NUMBER}"
+          crates/controller/migrations/*.sql
+        env:
+          SQUAWK_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
