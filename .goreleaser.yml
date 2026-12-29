@@ -1,0 +1,117 @@
+version: 2
+project_name: sewa
+
+builds:
+  - id: controller-linux
+    builder: rust
+    tool: '{{ if index .Env "SEWA_PREBUILT_DIR" }}./scripts/release-cargo.sh{{ else }}cargo{{ end }}'
+    binary: sewa-controller
+    flags: [--release, --locked, --package=sewa-controller]
+    env:
+      - CARGO_PROFILE_RELEASE_LTO=thin
+    targets:
+      - x86_64-unknown-linux-gnu
+      - aarch64-unknown-linux-gnu
+
+archives:
+  - id: controller-linux
+    ids: [controller-linux]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_{{ .Target }}"
+    files:
+      - LICENSE-MIT
+      - LICENSE-APACHE
+      - src: target/sewa-agent/*
+        dst: agents
+        strip_parent: true
+      - src: packaging/*
+        dst: packaging
+        strip_parent: true
+
+aurs:
+  - name: sewa-controller-bin
+    ids: [controller-linux]
+    homepage: https://github.com/momoi-labs/sewa
+    description: Provisioning controller for machines over OpAMP and Tailscale
+    license: MIT OR Apache-2.0
+    skip_upload: true
+    depends: [glibc, gcc-libs]
+    optdepends:
+      - "tailscale: identify callers and terminate HTTPS on the tailnet"
+      - "postgresql: store desired state, history, and approvals"
+    provides: [sewa-controller]
+    conflicts: [sewa-controller]
+    backup:
+      - etc/sewa/controller.env
+    package: |
+      install -Dm755 "sewa-controller" "${pkgdir}/usr/bin/sewa-controller"
+      install -Dm644 "LICENSE-MIT" "${pkgdir}/usr/share/licenses/sewa-controller-bin/LICENSE-MIT"
+      install -Dm644 "LICENSE-APACHE" "${pkgdir}/usr/share/licenses/sewa-controller-bin/LICENSE-APACHE"
+      install -d "${pkgdir}/usr/lib/sewa/agents"
+      install -m755 agents/sewa-agent-* "${pkgdir}/usr/lib/sewa/agents/"
+      install -Dm644 "packaging/sewa-controller.service" "${pkgdir}/usr/lib/systemd/system/sewa-controller.service"
+      install -Dm644 "packaging/sewa-sysusers.conf" "${pkgdir}/usr/lib/sysusers.d/sewa.conf"
+      install -Dm644 "packaging/sewa-tmpfiles.conf" "${pkgdir}/usr/lib/tmpfiles.d/sewa.conf"
+      install -Dm640 "packaging/controller.env.example" "${pkgdir}/etc/sewa/controller.env"
+
+nfpms:
+  - ids: [controller-linux]
+    package_name: sewa-controller-bin
+    maintainer: momoi-labs
+    file_name_template: "{{ .ConventionalFileName }}"
+    homepage: https://github.com/momoi-labs/sewa
+    description: Provisioning controller for machines over OpAMP and Tailscale
+    license: MIT OR Apache-2.0
+    formats: [archlinux, deb, rpm]
+    dependencies: [glibc, gcc-libs]
+    overrides:
+      deb:
+        dependencies: [libc6, libgcc-s1]
+      rpm:
+        dependencies: [glibc, libgcc]
+    provides: [sewa-controller]
+    conflicts: [sewa-controller]
+    contents:
+      - src: LICENSE-MIT
+        dst: /usr/share/licenses/sewa-controller-bin/LICENSE-MIT
+        file_info:
+          mode: 0644
+      - src: LICENSE-APACHE
+        dst: /usr/share/licenses/sewa-controller-bin/LICENSE-APACHE
+        file_info:
+          mode: 0644
+      - src: target/sewa-agent/
+        dst: /usr/lib/sewa/agents
+        file_info:
+          mode: 0755
+      - src: packaging/sewa-controller.service
+        dst: /usr/lib/systemd/system/sewa-controller.service
+        file_info:
+          mode: 0644
+      - src: packaging/sewa-sysusers.conf
+        dst: /usr/lib/sysusers.d/sewa.conf
+        file_info:
+          mode: 0644
+      - src: packaging/sewa-tmpfiles.conf
+        dst: /usr/lib/tmpfiles.d/sewa.conf
+        file_info:
+          mode: 0644
+      - src: packaging/controller.env.example
+        dst: /etc/sewa/controller.env
+        type: config|noreplace
+        file_info:
+          mode: 0640
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  disable: false
+
+release:
+  github:
+    owner: momoi-labs
+    name: sewa
+  prerelease: auto
+  footer: |
+    **Full changelog:** https://github.com/momoi-labs/sewa/compare/{{ .PreviousTag }}...{{ .Tag }}
