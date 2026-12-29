@@ -92,10 +92,10 @@ contract disagree, the contract wins and this file has a bug.
   - One drawing per theme (`mark.svg`, `mark-dark.svg`, `lockup.svg`,
     `lockup-dark.svg`). Both `<img>` render and CSS shows the one for
     `:root[data-theme]`, or for `prefers-color-scheme` when no theme is set.
-  - The symbol is a square of `--size-control-sm`. The cat is 1469 by 1283, so
-    it fits the square by width. The lockup is `--size-control-sm * 1283 / 1469`
-    high (viewBox `24 24 4387.4 1283`), so its cat has the symbol's size.
-    The cat does not move or resize when the sidebar collapses.
+  - The symbol is a square of `--size-control-sm` (viewBox `0 0 256 256`).
+    The lockup is `--size-control-sm` high (viewBox `0 0 648.95 256`), so its
+    cat has the exact same size and position as the symbol. The cat does not
+    move or resize when the sidebar collapses.
   - Kiso sets `--app-shell-brand-inset` and uses it for the brand and the nav
     icons. The product still sets it to `(--size-touch-min + 2 *
     --spacing-md - 1px - --size-control-sm) / 2`, the value Kiso has today.

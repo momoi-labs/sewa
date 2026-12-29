@@ -1,7 +1,14 @@
-# sewa (世話)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/lockup.svg" />
+    <img alt="sewa" src="docs/brand/lockup.svg" width="280" />
+  </picture>
+</p>
 
-sewa (世話) is Japanese for "care, looking after". The tool looks after
-machines over time and keeps each one as it was declared.
+<p align="center"><strong>Care for your machines over time.</strong></p>
+
+<p align="center">sewa (世話) is Japanese for "care, looking after". It looks after machines over time and keeps each one as it was declared.</p>
 
 ## Status
 
