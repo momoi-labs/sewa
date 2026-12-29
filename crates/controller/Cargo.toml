@@ -4,6 +4,7 @@ description = "The server side of sewa: holds the desired state and the approval
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]
