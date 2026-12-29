@@ -14,6 +14,8 @@
     var theme = saved();
     if (theme !== 'light' && theme !== 'dark') theme = media.matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#211f1c' : '#f4f2ee');
   }
   apply();
   media.addEventListener('change', apply);

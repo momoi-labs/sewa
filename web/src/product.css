@@ -18,7 +18,7 @@
   :root:not([data-theme]) .brand-on-light { display: none !important; }
   :root:not([data-theme]) .brand-on-dark { display: block !important; }
 }
-.console-brand { --brand-lockup-height: calc(var(--size-control-sm) * 1283 / 1469); display: block; min-width: 0; color: var(--color-foreground); text-decoration: none; }
+.console-brand { --brand-lockup-height: var(--size-control-sm); display: block; min-width: 0; color: var(--color-foreground); text-decoration: none; }
 .console-brand-full { display: grid; min-width: 0; line-height: 1.15; }
 .console-brand-compact { display: none; }
 .console-dns {
