@@ -109,7 +109,7 @@ export function PlanView({ plan, waiting }: { plan: Plan | null; waiting: string
       )}
       {resources.length > 0 && (
         <TableFrame frame="none">
-          <Table>
+          <Table aria-label="Planned changes">
             <TableHeader>
               <TableRow>
                 <TableHead>Item</TableHead>

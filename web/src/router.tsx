@@ -17,6 +17,7 @@ import { NewRolePage } from './desired/NewRolePage';
 import { RolePage } from './desired/RolePage';
 import { RolesPage } from './desired/RolesPage';
 import { PasskeysPage } from './passkeys/PasskeysPage';
+import { NewSyncPage } from './sync/NewSyncPage';
 import { SyncPage } from './sync/SyncPage';
 import { SyncRunPage } from './sync/SyncRunPage';
 
@@ -55,13 +56,29 @@ const roleRoute = createRoute({ getParentRoute: () => rootRoute, path: '/roles/$
 
 const syncRoute = createRoute({ getParentRoute: () => rootRoute, path: '/sync', component: SyncPage });
 
+const newSyncRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sync/new',
+  component: NewSyncPage,
+  validateSearch: (search: Record<string, unknown>): { role?: string } =>
+    typeof search.role === 'string' ? { role: search.role } : {},
+});
+
 const syncRunRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sync/$syncId',
   component: SyncRunPage,
 });
 
-const passkeysRoute = createRoute({ getParentRoute: () => rootRoute, path: '/passkeys', component: PasskeysPage });
+const PENDING_SYNC = /^\/sync\/[\w-]+$/;
+
+const passkeysRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/passkeys',
+  component: PasskeysPage,
+  validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
+    typeof search.returnTo === 'string' && PENDING_SYNC.test(search.returnTo) ? { returnTo: search.returnTo } : {},
+});
 
 const routeTree = rootRoute.addChildren([
   hostsRoute,
@@ -70,6 +87,7 @@ const routeTree = rootRoute.addChildren([
   newRoleRoute,
   roleRoute,
   syncRoute,
+  newSyncRoute,
   syncRunRoute,
   passkeysRoute,
 ]);

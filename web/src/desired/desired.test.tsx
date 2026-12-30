@@ -124,6 +124,32 @@ describe('roles', () => {
 });
 
 describe('role items', () => {
+  it('refuses os=windows inline and saves after a quick fix', async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({
+      'GET /api/roles': { status: 200, body: [builtin] },
+      'POST /api/roles': { status: 201, body: role },
+      [`GET /api/roles/${role.id}`]: { status: 200, body: role },
+    });
+    renderRoute('/roles/new');
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'base');
+    await user.type(screen.getByLabelText('Packages'), 'git{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Add git options' }));
+    await user.keyboard('os=windows{Enter}');
+    expect(await screen.findByText(/"os=windows" is not supported\. Use os=linux or os=macos\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create role' }));
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Use os=linux' }));
+    expect(screen.queryByText(/is not supported/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create role' }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+        name: 'base',
+        items: [{ kind: 'package', name: 'git', version: 'latest', os: 'linux' }],
+      }),
+    );
+  });
+
   it('shows each item as a chip with its version and OS', async () => {
     mockApi({
       [`GET /api/roles/${role.id}`]: { status: 200, body: role },
@@ -229,6 +255,34 @@ describe('host desired state', () => {
 });
 
 describe('host drift', () => {
+  it('offers only this host and the roles it has when it adopts a package', async () => {
+    const user = userEvent.setup();
+    const elsewhere: Role = { ...role, id: 'r9', name: 'servers', hosts: [{ id: 'other', name: 'build-9' }] };
+    const system: Role = { ...builtin, hosts: [{ id: host.id, name: host.name }] };
+    const state: HostState = {
+      roles: [{ id: role.id, name: role.name }],
+      adjustments: [],
+      items: role.items,
+      config: '',
+      health: 'drift',
+      drift: null,
+      undeclared: { manager: 'pacman', packages: ['sl'], ignored_count: 0, explicit_count: 3, reported_at: plan.reported_at },
+    };
+    mockApi({
+      [`GET /api/hosts/${host.id}`]: { status: 200, body: host },
+      [`GET /api/hosts/${host.id}/state`]: { status: 200, body: state },
+      'GET /api/roles': { status: 200, body: [system, role, elsewhere] },
+    });
+    renderRoute(`/hosts/${host.id}`);
+    await user.click(await screen.findByRole('tab', { name: 'Drift' }));
+    await user.click(await screen.findByRole('button', { name: 'Adopt sl' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('combobox'));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'Only build-1',
+      'Role base',
+    ]);
+  });
+
   it('shows the drift plan and the undeclared packages', async () => {
     const user = userEvent.setup();
     const state: HostState = {

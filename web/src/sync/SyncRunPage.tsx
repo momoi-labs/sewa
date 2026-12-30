@@ -36,16 +36,22 @@ import {
 } from '@momoi-labs/kiso-react';
 import { ChevronDown } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getRouteApi } from '@tanstack/react-router';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { getRouteApi, Link } from '@tanstack/react-router';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ApiFailure, approveSync, type Sync, type SyncHost, syncApprovalOptions, syncQuery } from '../api';
-import { ErrorAlert } from '../components/ErrorAlert';
+import { ErrorAlert, errorCode } from '../components/ErrorAlert';
+import { Notice } from '../components/Notice';
 import { PasskeyError } from '../components/PasskeyError';
 import { formatClock, formatDateTime, osNames } from '../format';
+import { AddPasskeyLink } from '../passkeys/AddPasskeyLink';
+import { useMyPasskeys } from '../passkeys/useMyPasskeys';
 import { signApproval } from '../webauthn';
 import { byName } from './byPackage';
-import { PlanByPackage } from './PlanByPackage';
+import { HostPlan, PlanByPackage } from './PlanByPackage';
+import { changedPlans, freeze, hiddenChanges, noFilter, type ReviewedHost, sameReview, scopeOf } from './review';
+import { HiddenChanges, PlanChanges, SignScope } from './SignScope';
+import { Stalled } from './Stalled';
 import {
   activity,
   type ActivityEvent,
@@ -57,6 +63,7 @@ import {
   orderHosts,
   planState,
   plural,
+  type PlanState,
   sameTargets,
   tally,
 } from './sync';
@@ -80,7 +87,16 @@ export function SyncRunPage() {
       {sync.isError && !sync.data ? (
         <ErrorAlert error={sync.error} thing="sync" onRetry={() => void sync.refetch()} />
       ) : sync.data ? (
-        <Run sync={sync.data} />
+        <>
+          {sync.isError && (
+            <Stalled
+              updatedAt={sync.dataUpdatedAt}
+              busy={sync.isFetching}
+              onRefresh={() => void sync.refetch()}
+            />
+          )}
+          <Run key={syncId} sync={sync.data} />
+        </>
       ) : (
         <Skeleton />
       )}
@@ -88,13 +104,14 @@ export function SyncRunPage() {
   );
 }
 
-function useSign(sync: Sync) {
+function useSign(sync: Sync, reviewed: ReviewedHost[] | null) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: async (hosts?: string[]) => {
       const options = await syncApprovalOptions(sync.id, hosts);
       if (!sameTargets(sync, options.hosts, hosts)) throw new ApiFailure(409, 'stale_plans');
+      if (!hosts && reviewed && !sameReview(reviewed, options.hosts)) throw new ApiFailure(409, 'plans_changed');
       return approveSync(sync.id, options.approval_id, await signApproval(options), hosts);
     },
     onSuccess: async (next) => {
@@ -102,32 +119,66 @@ function useSign(sync: Sync) {
       await Promise.all([['syncs'], ['hosts']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       toast('success', 'Plans signed', 'Each agent checks the signature, then applies its plan.');
     },
+    onError: () => queryClient.invalidateQueries({ queryKey: ['syncs', sync.id], exact: true }),
   });
 }
 
-function Run({ sync }: { sync: Sync }) {
-  const sign = useSign(sync);
-  const hosts = tally(sync);
-  const signed = sync.approvals.length > 0;
-  const toSign = hosts.picked.filter((host) => planState(host) === 'changes');
-  const nothing = !signed && sync.status === 'done';
-  const states = sync.hosts.map((host) => planState(host));
-  const plans = states.filter((state) => state === 'changes').length;
-  const inSync = states.filter((state) => state === 'in_sync').length;
-  const offline = states.filter((state) => state === 'offline').length;
-  const failedPlans = states.filter((state) => state === 'failed').length;
-  const allInSync = nothing && inSync === states.length;
+const PLAN_ERRORS = ['plans_changed', 'stale_plans'];
 
-  if (signed) {
-    return (
-      <SignedRun
-        sync={sync}
-        sign={sign}
-        plans={plans}
-        notice={<Finished sync={sync} nothing={nothing} allInSync={allInSync} />}
-      />
-    );
-  }
+function RunExits() {
+  return (
+    <div className="row-wrap">
+      <Button size="sm" asChild>
+        <Link to="/sync/new">New sync</Link>
+      </Button>
+      <Button size="sm" variant="ghost" asChild>
+        <Link to="/">Hosts</Link>
+      </Button>
+    </div>
+  );
+}
+
+function Run({ sync }: { sync: Sync }) {
+  const [reviewed, setReviewed] = useState<ReviewedHost[] | null>(null);
+  if (reviewed === null && sync.status === 'ready') setReviewed(freeze(sync));
+  const sign = useSign(sync, reviewed);
+  if (sync.approvals.length > 0) return <SignedRun sync={sync} sign={sign} />;
+  return (
+    <ReviewRun
+      sync={sync}
+      sign={sign}
+      reviewed={reviewed}
+      onReviewed={() => {
+        sign.reset();
+        setReviewed(freeze(sync));
+      }}
+    />
+  );
+}
+
+function ReviewRun({
+  sync,
+  sign,
+  reviewed,
+  onReviewed,
+}: {
+  sync: Sync;
+  sign: ReturnType<typeof useSign>;
+  reviewed: ReviewedHost[] | null;
+  onReviewed: () => void;
+}) {
+  const plansRef = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState(noFilter);
+  const passkeys = useMyPasskeys();
+  const ready = sync.status === 'ready';
+  const nothing = sync.status === 'done';
+  const changes = reviewed ? changedPlans(reviewed, sync) : [];
+  const scope = scopeOf(sync);
+  const hidden = hiddenChanges(scope, filter);
+  const states = sync.hosts.map((host) => planState(host));
+  const count = (state: PlanState) => states.filter((one) => one === state).length;
+  const allInSync = nothing && count('in_sync') === states.length;
+  const explained = changes.length > 0 && PLAN_ERRORS.includes(errorCode(sign.error));
 
   const steps: StepItem[] = [
     {
@@ -142,50 +193,72 @@ function Run({ sync }: { sync: Sync }) {
       label: 'Plans',
       state: sync.status === 'planning' ? 'running' : 'done',
       meta: [
-        plans && plural(plans, 'plan'),
-        inSync && `${inSync} in sync`,
-        offline && `${offline} offline`,
-        failedPlans && `${failedPlans} failed`,
+        count('changes') && plural(count('changes'), 'plan'),
+        count('in_sync') && `${count('in_sync')} in sync`,
+        count('offline') && `${count('offline')} offline`,
+        count('failed') && `${count('failed')} failed`,
       ]
         .filter(Boolean)
         .join(', '),
-      detail: allInSync ? undefined : <PlanByPackage hosts={sync.hosts} />,
+      detail: allInSync ? undefined : (
+        <div ref={plansRef} className="plan-review">
+          <PlanByPackage hosts={sync.hosts} filter={filter} onFilter={setFilter} />
+        </div>
+      ),
     },
     {
       key: 'sign',
       label: 'Sign',
-      state: nothing ? 'skipped' : sync.status === 'ready' ? 'running' : 'pending',
-      meta: nothing ? 'Nothing to sign' : undefined,
-      detail:
-        sync.status === 'ready' ? (
-          <div className="stack-sm">
-            <p>
-              Your passkey signs the {plural(toSign.length, 'plan')} above. Each agent checks the signature and
-              applies its own plan. A host whose plan changes first does not apply.
-            </p>
-            {sign.isError && <PasskeyError error={sign.error} thing="sync" />}
+      state: nothing ? 'skipped' : ready ? 'running' : 'pending',
+      meta: nothing ? 'Nothing to sign' : ready ? 'Waiting for you' : undefined,
+      detail: ready ? (
+        <SignScope sync={sync} scope={scope}>
+          <HiddenChanges
+            hidden={hidden}
+            onReset={() => {
+              setFilter(noFilter);
+              plansRef.current?.scrollIntoView?.({ block: 'start' });
+            }}
+          />
+          {sign.isError && !explained && <PasskeyError error={sign.error} thing="sync" syncId={sync.id} />}
+          {passkeys.ready && passkeys.mine.length === 0 ? (
+            errorCode(sign.error) !== 'no_passkey' && (
+              <Notice
+                tone="warning"
+                title="You need a passkey to sign"
+                action={<AddPasskeyLink syncId={sync.id} />}
+              >
+                <span>Your login has none. Add one, pin it on each host, then come back to this sync.</span>
+              </Notice>
+            )
+          ) : (
             <div className="row-wrap">
               <Button
                 type="button"
                 variant="primary"
                 aria-busy={sign.isPending}
+                disabled={changes.length > 0 || hidden.length > 0}
                 onClick={() => {
                   if (!sign.isPending) sign.mutate(undefined);
                 }}
               >
                 {sign.isPending && <Spinner size="sm" />}
-                Sign and sync
+                Sign {plural(scope.hosts.length, 'plan')}
               </Button>
+              {changes.length > 0 && <span className="muted">Review the changed plans first.</span>}
             </div>
-          </div>
-        ) : undefined,
+          )}
+        </SignScope>
+      ) : undefined,
     },
     { key: 'apply', label: 'Apply', state: nothing ? 'skipped' : 'pending' },
   ];
 
   return (
     <div className="stack">
-      <Finished sync={sync} nothing={nothing} allInSync={allInSync} />
+      {nothing && <NothingToSign states={states} />}
+      {nothing && <RunExits />}
+      <PlanChanges changes={changes} onReviewed={onReviewed} />
       <Card>
         <CardContent>
           <StepList label="Sync progress" steps={steps} />
@@ -224,17 +297,7 @@ function stepTone(step: SyncHost['step']): 'success' | 'danger' | 'neutral' {
   return step === 'failed' || step === 'replan' ? 'danger' : 'neutral';
 }
 
-function SignedRun({
-  sync,
-  sign,
-  plans,
-  notice,
-}: {
-  sync: Sync;
-  sign: ReturnType<typeof useSign>;
-  plans: number;
-  notice: ReactNode;
-}) {
+function SignedRun({ sync, sign }: { sync: Sync; sign: ReturnType<typeof useSign> }) {
   const narrow = useNarrow();
   const hosts = tally(sync);
   const [tab, setTab] = useState<'activity' | 'hosts'>('activity');
@@ -243,7 +306,7 @@ function SignedRun({
   const [feedQuery, setFeedQuery] = useState('');
   const [hostQuery, setHostQuery] = useState('');
   const [order, setOrder] = useState<FeedOrder>('new');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState(() => orderHosts(sync.hosts)[0]?.id ?? null);
   const matches = (host: SyncHost) => {
     const filter = filterOf(host.step);
     return statuses.size === 0 || (filter !== null && statuses.has(filter));
@@ -269,6 +332,7 @@ function SignedRun({
   );
   const counts: Record<HostFilter, number> = {
     failed: hosts.failed.length,
+    replan: hosts.replan.length,
     applying: hosts.applying.length,
     waiting: hosts.waiting.length,
     applied: hosts.applied.length,
@@ -276,19 +340,20 @@ function SignedRun({
     skipped: hosts.skipped.length,
   };
   const open = hosts.waiting.length + hosts.applying.length;
-  const total = open + hosts.applied.length + hosts.failed.length;
-  const finished = hosts.applied.length + hosts.failed.length;
+  const failing = orderHosts([...hosts.failed, ...hosts.replan]);
+  const finished = hosts.applied.length + failing.length;
+  const total = open + finished;
   const approval = sync.approvals[0]!;
-  const applyStatus: StepsItem['status'] = open > 0 ? undefined : hosts.failed.length > 0 ? 'error' : 'completed';
+  const applyStatus: StepsItem['status'] = open > 0 ? undefined : failing.length > 0 ? 'error' : 'completed';
   const steps: StepsItem[] = [
     { id: 'hosts', label: 'Pick hosts', status: 'completed', description: plural(sync.hosts.length, 'host') },
-    { id: 'plans', label: 'Plans', status: 'completed', description: plural(plans, 'plan') },
+    { id: 'plans', label: 'Plans', status: 'completed', description: plural(total, 'plan') },
     { id: 'sign', label: 'Sign', status: 'completed', description: formatClock(approval.created_at) },
     {
       id: 'apply',
       label: 'Apply',
       status: applyStatus,
-      description: hosts.failed.length > 0 ? `${hosts.failed.length} failed` : undefined,
+      description: failing.length > 0 ? `${failing.length} failed` : undefined,
     },
   ];
   const searched = tab === 'activity' ? feedTyped : hostTyped;
@@ -303,21 +368,31 @@ function SignedRun({
     setTab('hosts');
     setFromActivity(true);
   };
-  const detail = current && <HostDetail host={current} sign={sign} />;
+  const jump = tab === 'hosts' && failing.some((host) => host.id === current?.id) ? undefined : failing[0];
+  const detail = current && <HostDetail host={current} syncId={sync.id} sign={sign} />;
 
   return (
     <Card className="run-panel">
       <CardContent className="stack-sm">
-        {notice}
+        <Finished sync={sync} />
         <Steps label="Sync progress" items={steps} current={open > 0 ? 'apply' : null} />
         {total > 0 && (
           <Progress
             label="Apply progress"
             value={finished}
             max={total}
-            valueText={`${finished} of ${plural(total, 'host')} finished`}
+            valueText={`${finished} of ${plural(total, 'attempted host')} reported`}
           />
         )}
+        <Tally hosts={hosts} />
+        {jump && (
+          <div className="row-wrap">
+            <Button type="button" size="sm" variant="ghost" className="btn-link btn-wrap" onClick={() => openHost(jump.id)}>
+              Go to {jump.name}: {stepLabel[jump.step].toLowerCase()}
+            </Button>
+          </div>
+        )}
+        {open === 0 && <RunExits />}
       </CardContent>
       <Tabs
         className="run-tabs"
@@ -407,6 +482,30 @@ function SignedRun({
         </TabsContent>
       </Tabs>
     </Card>
+  );
+}
+
+function Tally({ hosts }: { hosts: ReturnType<typeof tally> }) {
+  const open = hosts.waiting.length + hosts.applying.length;
+  const attempted = open + hosts.applied.length + hosts.failed.length + hosts.replan.length;
+  const counts = [
+    { label: 'Attempted', n: attempted },
+    { label: 'Applied', n: hosts.applied.length },
+    { label: 'Failed', n: hosts.failed.length, bad: true },
+    { label: 'Plan changed', n: hosts.replan.length, bad: true },
+    { label: 'Still running', n: open },
+    { label: 'Skipped', n: hosts.skipped.length },
+    { label: 'In sync', n: hosts.inSync.length },
+  ].filter(({ n }) => n > 0);
+  return (
+    <dl className="run-tally" aria-label="Results by host">
+      {counts.map(({ label, n, bad }) => (
+        <div key={label} className={bad ? 'text-danger' : undefined}>
+          <dt>{label}</dt>
+          <dd className="mono">{n}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -523,7 +622,7 @@ function Feed({ events, order, onOpen }: { events: ActivityEvent[]; order: FeedO
               </time>
               <span className="activity-who">
                 <Dot
-                  variant={event.kind === 'failed' ? 'danger' : event.kind === 'applied' ? 'success' : 'neutral'}
+                  variant={event.kind === 'failed' || event.kind === 'replan' ? 'danger' : event.kind === 'applied' ? 'success' : 'neutral'}
                   aria-hidden="true"
                 />
                 <strong className="truncate">{event.who}</strong>
@@ -586,11 +685,25 @@ function applySteps(host: SyncHost): StepItem[] {
   return steps;
 }
 
-function HostDetail({ host, sign }: { host: SyncHost; sign: ReturnType<typeof useSign> }) {
+function HostDetail({
+  host,
+  syncId,
+  sign,
+}: {
+  host: SyncHost;
+  syncId: string;
+  sign: ReturnType<typeof useSign>;
+}) {
   const retrying = sign.isPending ? sign.variables?.[0] : undefined;
   const failed = host.step === 'failed' || host.step === 'replan';
   const at = host.result?.received_at ?? host.result?.reported_at;
   const log = host.result?.log;
+  const reason =
+    host.status === 'disabled'
+      ? `${host.name} is disabled. Enable it on its host page first.`
+      : planState(host) !== 'changes'
+        ? `${host.name} has no current plan with changes, so there is nothing to sign.`
+        : null;
   const showPlan = (failed || host.step === 'waiting') && planState(host) === 'changes';
   const when = [host.os && osNames[host.os], at && formatClock(at)].filter(Boolean).join(', ');
 
@@ -646,8 +759,19 @@ function HostDetail({ host, sign }: { host: SyncHost; sign: ReturnType<typeof us
       {showPlan && (
         <section className="stack-sm">
           <h3 className="t-caps">Plan</h3>
-          <PlanByPackage key={host.id} hosts={[host]} />
+          <HostPlan host={host} />
         </section>
+      )}
+      {host.step === 'failed' && !log && (
+        <p className="muted">
+          The agent reported a failure without a log.
+          {host.os === 'linux' && (
+            <>
+              {' '}
+              Check <code>journalctl -u sewa-agent</code> on {host.name}.
+            </>
+          )}
+        </p>
       )}
       {log && (
         <section className="stack-sm">
@@ -658,14 +782,16 @@ function HostDetail({ host, sign }: { host: SyncHost; sign: ReturnType<typeof us
           </LogView>
         </section>
       )}
-      {sign.isError && sign.variables?.[0] === host.id && <PasskeyError error={sign.error} thing="sync" />}
+      {sign.isError && sign.variables?.[0] === host.id && <PasskeyError error={sign.error} thing="sync" syncId={syncId} />}
       {failed && (
         <div className="row-wrap">
           <Button
             type="button"
             size="sm"
+            className="btn-wrap"
             aria-busy={retrying === host.id}
-            disabled={sign.isPending && retrying !== host.id}
+            disabled={reason !== null || (sign.isPending && retrying !== host.id)}
+            aria-describedby={`retry-${host.id}`}
             onClick={() => {
               if (!sign.isPending) sign.mutate([host.id]);
             }}
@@ -673,36 +799,19 @@ function HostDetail({ host, sign }: { host: SyncHost; sign: ReturnType<typeof us
             {retrying === host.id && <Spinner size="sm" />}
             Retry {host.name}
           </Button>
+          <span id={`retry-${host.id}`} className="muted wrap-anywhere">
+            {reason ?? 'Retry asks for a new signature that covers only this host.'}
+          </span>
         </div>
       )}
     </section>
   );
 }
 
-function Finished({ sync, nothing, allInSync }: { sync: Sync; nothing: boolean; allInSync: boolean }) {
-  if (sync.status !== 'done') return null;
-  const hosts = tally(sync);
-  if (nothing && !allInSync) {
-    const states = sync.hosts.map((host) => planState(host));
-    const failed = states.filter((state) => state === 'failed').length;
-    const offline = states.filter((state) => state === 'offline').length;
-    const parts = [
-      failed && `${plural(failed, 'plan')} failed`,
-      offline && `${plural(offline, 'host')} offline`,
-    ].filter(Boolean);
-    return (
-      <Alert variant="warning">
-        <AlertContent>
-          <AlertTitle>Nothing can be signed</AlertTitle>
-          <AlertDescription>
-            No host has a plan to sign: {parts.join(', ')}. Fix the plans or bring the hosts online, then start
-            a new sync.
-          </AlertDescription>
-        </AlertContent>
-      </Alert>
-    );
-  }
-  if (nothing) {
+function NothingToSign({ states }: { states: PlanState[] }) {
+  const failed = states.filter((state) => state === 'failed').length;
+  const offline = states.filter((state) => state === 'offline').length;
+  if (states.every((state) => state === 'in_sync')) {
     return (
       <Alert variant="success">
         <AlertContent>
@@ -715,12 +824,33 @@ function Finished({ sync, nothing, allInSync }: { sync: Sync; nothing: boolean; 
     );
   }
   const parts = [
+    failed && `${plural(failed, 'plan')} failed`,
+    offline && `${plural(offline, 'host')} offline`,
+  ].filter(Boolean);
+  return (
+    <Alert variant="warning">
+      <AlertContent>
+        <AlertTitle>Nothing can be signed</AlertTitle>
+        <AlertDescription>
+          No host has a plan to sign: {parts.join(', ')}. Fix the plans or bring the hosts online, then start a new
+          sync.
+        </AlertDescription>
+      </AlertContent>
+    </Alert>
+  );
+}
+
+function Finished({ sync }: { sync: Sync }) {
+  if (sync.status !== 'done') return null;
+  const hosts = tally(sync);
+  const parts = [
     hosts.applied.length && `${plural(hosts.applied.length, 'host')} applied`,
     hosts.failed.length && `${hosts.failed.length} failed`,
+    hosts.replan.length && `${plural(hosts.replan.length, 'plan')} changed`,
     hosts.skipped.length && `${hosts.skipped.length} skipped`,
     hosts.inSync.length && `${hosts.inSync.length} already in sync`,
   ].filter(Boolean);
-  const failed = hosts.failed.length > 0;
+  const failed = hosts.failed.length + hosts.replan.length > 0;
   return (
     <Alert variant={failed ? 'error' : 'success'}>
       <AlertContent>

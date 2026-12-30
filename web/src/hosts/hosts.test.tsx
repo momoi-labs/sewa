@@ -1,6 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { retryQuery, type Host } from '../api';
 import { formatDateTime, formatReceived } from '../format';
@@ -175,6 +175,44 @@ describe('hosts', () => {
     expect(calls.filter((call) => call.method === 'POST').at(-1)?.body).toEqual({ name: 'mac-1' });
   });
 
+  it('asks inside the install dialog before it closes with the command not copied', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    mockApi({
+      'GET /api/hosts': { status: 200, body: [] },
+      'POST /api/hosts': {
+        status: 201,
+        body: { host: waiting, install_command: 'install secret', token_expires_at: '2026-01-01T12:00:00Z' },
+      },
+    });
+    renderRoute('/');
+    const install = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Add a host' }));
+      await user.type(within(await screen.findByRole('dialog')).getByLabelText('Name'), 'laptop');
+      await user.click(screen.getByRole('button', { name: 'Add host' }));
+      await screen.findByText('Install the agent on laptop');
+    };
+    const question = 'Close without copying the command?';
+    await install();
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(question)).toBeInTheDocument();
+    expect(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Keep open' }));
+    expect(screen.queryByText(question)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await install();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: /copy/i }));
+    expect(writeText).toHaveBeenCalledWith('install secret');
+    expect(await screen.findByText('Copied. You can close this now.')).toBeInTheDocument();
+    expect(screen.queryByText(question)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('shows the instance, the list and the host in the header breadcrumb', async () => {
     mockApi({
       [`GET /api/hosts/${connected.id}`]: { status: 200, body: connected },
@@ -249,6 +287,9 @@ describe('hosts', () => {
     });
     renderRoute(`/hosts/${connected.id}`);
     await user.click(await screen.findByRole('button', { name: 'Disable' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Disable build-1?' });
+    expect(calls.some((c) => c.path.endsWith('/disable'))).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Disable host' }));
     expect(await screen.findByText('This host is disabled')).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/disable'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();

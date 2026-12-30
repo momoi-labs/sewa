@@ -97,7 +97,7 @@ const messages: Record<string, { title: string; body: string }> = {
   },
   stale_plans: {
     title: 'The plans changed',
-    body: 'The controller has newer plans than this page shows, so nothing was signed. Reload the page, check the plans, then sign again.',
+    body: 'The controller has newer plans than this page shows, so nothing was signed. Check the plans, then sign again.',
   },
   invalid_assertion: {
     title: 'The controller refused the signature',

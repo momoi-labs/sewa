@@ -16,13 +16,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  useToast,
 } from '@momoi-labs/kiso-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Minus, Pencil, Plus } from 'lucide-react';
 
 import { type Item, type Role, saveRole } from '../api';
+import { AffectedHosts } from '../components/AffectedHosts';
 import { ErrorAlert, errorCode } from '../components/ErrorAlert';
+import { returnFocus } from '../components/returnFocus';
 import { type Diff, diffSize, itemKey, kindNames } from './items';
 
 type Props = {
@@ -39,7 +40,7 @@ type Props = {
 export function SaveRoleDialog(props: Props) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent>{props.open && <SaveForm {...props} />}</DialogContent>
+      <DialogContent onCloseAutoFocus={returnFocus}>{props.open && <SaveForm {...props} />}</DialogContent>
     </Dialog>
   );
 }
@@ -50,7 +51,6 @@ function os(item: Item): string {
 
 function SaveForm({ onOpenChange, role, name, items, diff, onSaved, onFailed }: Props) {
   const queryClient = useQueryClient();
-  const toast = useToast();
   const mutation = useMutation({
     mutationFn: () => saveRole(role.id, name, items),
     onSuccess: async (saved) => {
@@ -58,7 +58,6 @@ function SaveForm({ onOpenChange, role, name, items, diff, onSaved, onFailed }: 
       await Promise.all([['roles'], ['hosts'], ['syncs']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       onSaved(saved);
       onOpenChange(false);
-      toast('success', `${saved.name} saved`, 'Sync the hosts to apply it.');
     },
     onError: (error) => {
       if (errorCode(error) === 'name_taken') {
@@ -122,6 +121,8 @@ function SaveForm({ onOpenChange, role, name, items, diff, onSaved, onFailed }: 
             </Table>
           </TableFrame>
         )}
+        <AffectedHosts hosts={role.hosts} />
+        {name !== role.name && <p className="muted">Roles apply in name order; host adjustments win.</p>}
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="ghost" autoFocus disabled={mutation.isPending} onClick={() => onOpenChange(false)}>

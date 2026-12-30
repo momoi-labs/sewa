@@ -48,7 +48,9 @@ export function NoMatchRow({ thing, columns }: { thing: string; columns: number 
   return (
     <TableRow>
       <TableCell colSpan={columns}>
-        <span className="muted">No {thing} match your filters.</span>
+        <span className="muted" role="status">
+          No {thing} match your filters.
+        </span>
       </TableCell>
     </TableRow>
   );
