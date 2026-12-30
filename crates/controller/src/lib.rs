@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::middleware;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
@@ -78,6 +78,7 @@ pub fn router(state: AppState) -> Router {
         .route("/hosts/{id}/drift/ignore", post(drift::ignore))
         .route("/passkeys", get(passkeys::list).post(passkeys::register))
         .route("/passkeys/options", post(passkeys::options))
+        .route("/passkeys/{id}", delete(passkeys::revoke))
         .route("/roles", get(roles::list).post(roles::create))
         .route("/roles/{id}", get(roles::get).put(roles::save))
         .route("/instance", get(instance))

@@ -23,6 +23,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const ADMIN: &str = "192.0.2.1:50000";
+const SECOND_ADMIN: &str = "192.0.2.4:50000";
 const OTHER_USER: &str = "192.0.2.2:50000";
 const NODE: &str = "192.0.2.3:50000";
 const OFF_TAILNET: &str = "198.51.100.1:50000";
@@ -51,13 +52,17 @@ fn app_with_proxies(pool: PgPool, trusted_proxies: Vec<IpNet>) -> Router {
     let ip = |address: &str| address.parse::<SocketAddr>().unwrap().ip();
     let whois = FakeWhoIs(HashMap::from([
         (ip(ADMIN), identity("admin@example.com", "laptop")),
+        (ip(SECOND_ADMIN), identity("ops@example.com", "desktop")),
         (ip(OTHER_USER), identity("guest@example.com", "phone")),
         (ip(NODE), identity("admin@example.com", "node-1")),
     ]));
     router(AppState {
         pool,
         whois: Arc::new(whois),
-        admins: Arc::new(vec!["admin@example.com".to_owned()]),
+        admins: Arc::new(vec![
+            "admin@example.com".to_owned(),
+            "ops@example.com".to_owned(),
+        ]),
         public_url: "http://controller.example:8080".to_owned(),
         agent_files: Arc::new(
             AgentFiles::default().with_binary("x86_64-unknown-linux-musl", b"agent"),
@@ -1132,56 +1137,8 @@ async fn register_passkey(app: &Router, key: &Authenticator, origin: &str) -> (S
     .await
 }
 
-#[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
-async fn passkeys_register_and_get_pinned_at_install(pool: PgPool) {
-    let app = app(pool.clone());
-    let key = passkey();
-    let (_, script) = call(
-        &app,
-        NODE,
-        Request::get("/install").body(Body::empty()).unwrap(),
-    )
-    .await;
-    assert!(String::from_utf8(script).unwrap().contains(r#""keys":[]"#));
-
-    let (status, body) = register_passkey(&app, &key, "https://evil.example.com").await;
-    assert_eq!(
-        (status, body),
-        (StatusCode::BAD_REQUEST, json!({ "error": "wrong_origin" }))
-    );
-    let (status, created) = register_passkey(&app, &key, ORIGIN).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["login"], "admin@example.com");
-    let (status, body) = register_passkey(&app, &key, ORIGIN).await;
-    assert_eq!(
-        (status, body),
-        (StatusCode::CONFLICT, json!({ "error": "passkey_exists" }))
-    );
-    let (_, list) = json_call(&app, ADMIN, "GET", "/api/passkeys", None).await;
-    assert_eq!(list.as_array().unwrap().len(), 1);
-    assert_eq!(list[0]["credential_id"], sewa_approval::encode(&key.id));
-
-    let (_, script) = call(
-        &app,
-        NODE,
-        Request::get("/install").body(Body::empty()).unwrap(),
-    )
-    .await;
-    let script = String::from_utf8(script).unwrap();
-    assert!(script.contains(&key.public_key()), "{script}");
-    assert!(script.contains(r#""algorithm":-50"#), "{script}");
-    assert!(script.contains(r#""rp_id":"controller.example""#));
-    let (status, approvers) = json_call(&app, NODE, "GET", "/approvers", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let approvers: Pinned = serde_json::from_value(approvers).unwrap();
-    assert_eq!(approvers.rp_id, RP_ID);
-    assert_eq!(approvers.keys, vec![key.approver("admin@example.com")]);
-    let kinds: Vec<String> = sqlx::query_scalar("SELECT kind FROM events ORDER BY id")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert!(kinds.contains(&"passkey.registered".to_owned()));
-}
+#[path = "api/passkeys.rs"]
+mod passkeys;
 
 async fn plan_current(
     app: &Router,
@@ -1263,6 +1220,13 @@ async fn sent_approval(app: &Router, credential: &str, instance: Uuid) -> Option
     Some(serde_json::from_slice(&custom.data).unwrap())
 }
 
+fn sign_approval(key: &Authenticator, options: &Value) -> Value {
+    let challenge = sewa_approval::decode(options["challenge"].as_str().unwrap()).unwrap();
+    let mut body = serde_json::to_value(key.assert(RP_ID, ORIGIN, &challenge)).unwrap();
+    body["approval_id"] = options["approval_id"].clone();
+    body
+}
+
 async fn approve_with(
     app: &Router,
     id: &str,
@@ -1281,9 +1245,7 @@ async fn approve_with(
     if status != StatusCode::OK {
         return (status, options);
     }
-    let challenge = sewa_approval::decode(options["challenge"].as_str().unwrap()).unwrap();
-    let mut body = serde_json::to_value(key.assert(RP_ID, ORIGIN, &challenge)).unwrap();
-    body["approval_id"] = options["approval_id"].clone();
+    let mut body = sign_approval(key, &options);
     body["hosts"] = hosts.unwrap_or(Value::Null);
     json_call(
         app,
@@ -1719,9 +1681,7 @@ async fn a_signature_signs_once(pool: PgPool) {
         None,
     )
     .await;
-    let challenge = sewa_approval::decode(options["challenge"].as_str().unwrap()).unwrap();
-    let mut body = serde_json::to_value(key.assert(RP_ID, ORIGIN, &challenge)).unwrap();
-    body["approval_id"] = options["approval_id"].clone();
+    let body = sign_approval(&key, &options);
     let approve_uri = format!("/api/syncs/{id}/approve");
     let (status, _) = json_call(&app, ADMIN, "POST", &approve_uri, Some(body.clone())).await;
     assert_eq!(status, StatusCode::OK);

@@ -13,6 +13,7 @@ pub const HOST_OFFLINE: &str = "host.offline";
 pub const ROLE_CREATED: &str = "role.created";
 pub const DRIFT_DETECTED: &str = "drift.detected";
 pub const PASSKEY_REGISTERED: &str = "passkey.registered";
+pub const PASSKEY_REVOKED: &str = "passkey.revoked";
 pub const PLAN_APPLIED: &str = "plan.applied";
 pub const APPLY_FAILED: &str = "apply.failed";
 pub const APPLY_REPLAN: &str = "apply.replan";
