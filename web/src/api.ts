@@ -96,6 +96,19 @@ export const queryDefaults = {
   },
 };
 
+export type Instance = {
+  address: string;
+  login: string;
+  version: string;
+};
+
+export const instanceQuery = queryOptions({
+  queryKey: ['instance'],
+  queryFn: () => api<Instance>('GET', '/api/instance'),
+  staleTime: Infinity,
+  throwOnError: false,
+});
+
 export const hostsQuery = queryOptions({
   queryKey: ['hosts'],
   queryFn: () => api<ListedHost[]>('GET', '/api/hosts'),

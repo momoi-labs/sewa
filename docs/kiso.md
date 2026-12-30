@@ -16,14 +16,13 @@ contract disagree, the contract wins and this file has a bug.
 | --- | --- |
 | Screens | `web/src/hosts/`, `web/src/desired/`, `web/src/sync/`, `web/src/passkeys/` |
 | Product components | `web/src/components/`, `web/src/hosts/`, `web/src/desired/`, `web/src/sync/`, `web/src/passkeys/` |
-| Product CSS | `web/src/product.css`: only what Kiso leaves to the product: a LogView height, the logo, the bar stripe and the brand inset, the numbered form steps, the edge-to-edge EmptyState in a list Card, the roles list on a host's desired state, the full-width new sync form, the host picker layout, the role item tables (the full-width role form and the phone cards, see Exceptions), the sync plan tables, the wrapping step row, and the sync run's tab row, status filter, host list, detail and activity feed. `web/src/components/ErrorPage.css` sizes the error illustration. |
+| Product CSS | `web/src/product.css`: only what Kiso leaves to the product: a LogView height, the logo, the 3px brand stripe override, the numbered form steps, the edge-to-edge EmptyState in a list Card, the roles list on a host's desired state, the full-width new sync form, the host picker layout, the role item tables (the full-width role form and the phone cards, see Exceptions), the sync plan tables, the wrapping step row, and the sync run's tab row, status filter, host list, detail and activity feed. `web/src/components/ErrorPage.css` sizes the error illustration. |
 
 ## Product components
 
 | Component | Use |
 | --- | --- |
-| `Shell` | The application shell (`shellLayout`, `collapsible`, `togglePlacement="header"`) with the Hosts, Roles, Sync and Passkeys destinations and the theme selector. Its brand is the sewa lockup. The page's host (`location.host`, so a non-default port shows) shows under it below 1024 px, and in the header breadcrumb as its root. |
-| `HeaderBreadcrumb` | The path in the shell header: address, list page, record name. The record name comes from the same queries as the page, so it shares their cache. |
+| `Shell` | Kiso's `ConsoleShell` (collapsible sidebar, header toggle, `BottomNav` below 700 px, header breadcrumb, version status, and account popover with Tailscale login and theme selector) with the Hosts, Roles, Sync and Passkeys destinations. Its brand is the sewa lockup and its `brandMark` is the cat symbol. The breadcrumb starts at `location.host`, then the list page and record name (shared with each page's query cache). Sign out shows a toast explaining that authentication follows Tailscale. |
 | `BrandSymbol`, `Lockup` | The sewa cat in the shell's brand: the symbol in the rail and the phone header, the lockup in the open sidebar and the drawer. Each renders the light and the dark drawing, and CSS shows the one for the theme. The files are in `web/src/brand/`, copies of `docs/brand/`. |
 | `HostStatusBadge` | A host's status: waiting, connected, disconnected, or disabled. No dot pulses. |
 | `ListFilters` | The `.list-filters` row above a list's TableFrame: a Search first, then the list's own filters (a Status Select on Hosts), then "Clear filters" while a filter is on. It shows even with a few rows. `NoMatchRow` is the row "No things match your filters.", `countOf` the footer "N of M things", and `ListEmpty` the empty list: a Card with only an EmptyState and no button. |
@@ -88,7 +87,7 @@ contract disagree, the contract wins and this file has a bug.
   BrandMark holds a letter or a 14 px line icon on the primary fill, and the
   cat cannot be read at that size. The drawings keep their own colors, not
   Kiso tokens, so they keep them with any accent.
-- Logo rules (from the Kiso console recipe, with sewa's drawings):
+- Logo rules (from Kiso's `ConsoleShell`, with sewa's drawings):
   - One drawing per theme (`mark.svg`, `mark-dark.svg`, `lockup.svg`,
     `lockup-dark.svg`). Both `<img>` render and CSS shows the one for
     `:root[data-theme]`, or for `prefers-color-scheme` when no theme is set.
@@ -96,48 +95,13 @@ contract disagree, the contract wins and this file has a bug.
     The lockup is `--size-control-sm` high (viewBox `0 0 648.95 256`), so its
     cat has the exact same size and position as the symbol. The cat does not
     move or resize when the sidebar collapses.
-  - Kiso sets `--app-shell-brand-inset` and uses it for the brand and the nav
-    icons. The product still sets it to `(--size-touch-min + 2 *
-    --spacing-md - 1px - --size-control-sm) / 2`, the value Kiso has today.
-    The 1px is the rail border.
-  - Kiso draws the sidebar bar with the accent surface and a
-    `--color-primary` stripe at the bottom, and pads the bar's bottom by the
-    stripe, open and in the rail. Kiso's stripe is 2px. The product sets
+  - Kiso's `ConsoleShell` owns `--app-shell-brand-inset`, the nav icon
+    alignment, the header breadcrumb, the account popover, and the phone
+    `BottomNav` below 700 px. The product only overrides
     `--app-shell-brand-stripe: 3px` on `.app-shell[data-shell-layout]`.
-  - Open sidebar: the lockup alone. Rail: the symbol (`brandMark`). Phone
-    header: the symbol alone, because Kiso shows `brandMark` there. Drawer:
-    the lockup with the address.
-  - Below 1024 px the shell bar keeps one fixed height, as above 1024 px
-    (`--app-shell-bar-height`), because Kiso's `shellLayout` sets it from
-    1024 px only.
-- The nav icons keep their x when the sidebar collapses, also during the
-  animation. Kiso anchors `.nav-item.sidebar-link-with-icon` at the start
-  from 1024 px. `product.css` keeps the same rule in both states, from
-  1024 px only so the phone drawer stays as Kiso draws it, with
-  `padding-inline-start` of `--app-shell-brand-inset + (--size-control-sm -
-  --size-icon-md) / 2 - --spacing-sm`, so the icon's center is the cat's
-  center. The second selector, with `[data-collapsed="true"]`, beats Kiso's
-  collapsed rule. The recipe's 7px is the link inset minus 1px for the rail
-  border. Here the link inset is `--spacing-sm` and the brand inset already
-  removes the 1px, so the offset is 8px. The product has no CSS that keeps
-  `.sidebar-expanded-content` visible in the rail or toggles on hover.
-- The sidebar is `collapsible`, with the toggle in the header. The collapse
-  button is new, and the rail keeps the symbol.
-- The shell header has the breadcrumb of the recipe (`HeaderBreadcrumb`),
-  after the sidebar toggle: the page's host from `location.host`, with the
-  port when it is not the default one for the scheme (mono, small,
-  truncating, links to the app root), the list page, and on a host, role or sync run the
-  record's name as `BreadcrumbPage`. It never wraps (`flex-wrap: nowrap`, the first and last item
-  can shrink, the last one ellipsizes). Below 720 px only the current page
-  shows, next to the symbol, and the address is in the drawer only. There
-  the page name has a cap (the smaller of 7rem and 16vw, then it
-  ellipsizes) and never shrinks below it. The "Theme" label is hidden
-  there. From 720 px the address is in the breadcrumb. At 1024 px and above the
-  sidebar bar has the lockup alone. The host and role pages no longer render
-  their own breadcrumb. The sync run page still does, and `product.css`
-  hides any breadcrumb inside `.page`, so the header is the only path.
-- sewa has no login page, so the login lockup rule does not apply. The
-  favicon is the cat, as before. The recipe's PNG app icons are not added.
+- sewa has no login page or session logout; `ConsoleShell`'s Sign out button
+  shows a toast noting that access comes from Tailscale. The favicon is the
+  cat, as before. The recipe's PNG app icons are not added.
 - `ErrorPage` is a full page: the `hatch` fills the viewport and one
   column (`.empty` with Kiso's title, description and actions) holds a brand
   illustration, about 192 px high. It uses that composition for 5xx errors
