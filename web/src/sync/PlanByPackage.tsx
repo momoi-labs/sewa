@@ -22,7 +22,7 @@ import {
   TableRow,
 } from "@momoi-labs/kiso-react";
 import { Minus, Plus, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import type { ReactNode } from "react";
 
 import type { SyncHost } from "../api";
 import {
@@ -31,9 +31,8 @@ import {
   hostsLabel,
   type PackageRow,
 } from "./byPackage";
+import { ALL_HOSTS, type PlanFilter } from "./review";
 import { planState, plural } from "./sync";
-
-const ALL = "*";
 
 const sections: { change: Change; title: string; icon: typeof Plus }[] = [
   { change: "install", title: "Install", icon: Plus },
@@ -48,22 +47,22 @@ const reasons = {
   planning: "Waiting for a plan",
 } as const;
 
-export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
-  const [query, setQuery] = useState("");
-  const [only, setOnly] = useState(ALL);
+type Plan = ReturnType<typeof byPackage>;
+
+export function PlanByPackage({
+  hosts,
+  filter,
+  onFilter,
+}: {
+  hosts: SyncHost[];
+  filter: PlanFilter;
+  onFilter: (filter: PlanFilter) => void;
+}) {
   const all = byPackage(hosts);
-  const picked =
-    only === ALL ? hosts : hosts.filter((host) => host.id === only);
-  const plan = only === ALL ? all : byPackage(picked);
-  const typed = query.trim().toLowerCase();
-  const match = (row: PackageRow) =>
-    !typed || row.name.toLowerCase().includes(typed);
-  const shown = sections
-    .map((section) => ({
-      ...section,
-      rows: plan[section.change].filter(match),
-    }))
-    .filter((section) => section.rows.length > 0);
+  const plan =
+    filter.only === ALL_HOSTS
+      ? all
+      : byPackage(hosts.filter((host) => host.id === filter.only));
   const byReason = Object.entries(reasons)
     .map(([state, label]) => ({
       label,
@@ -72,9 +71,6 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
         .map((entry) => entry.host.name),
     }))
     .filter((entry) => entry.names.length > 0);
-  const errors = hosts.filter(
-    (host) => host.plan && !host.plan.stale && host.plan.error,
-  );
 
   return (
     <div className="stack">
@@ -84,15 +80,18 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
             aria-label="Filter packages"
             placeholder="Filter by package"
             containerClassName="plan-search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            value={filter.query}
+            onChange={(event) =>
+              onFilter({ ...filter, query: event.target.value })
+            }
           />
-          <Select value={only} onValueChange={setOnly}>
+          <Select value={filter.only}
+            onValueChange={(only) => onFilter({ ...filter, only })}>
             <SelectTrigger aria-label="Show the plan of" className="plan-host">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>All hosts</SelectItem>
+              <SelectItem value={ALL_HOSTS}>All hosts</SelectItem>
               {all.planned.map((host) => (
                 <SelectItem key={host.id} value={host.id}>
                   Only {host.name}
@@ -102,7 +101,58 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
           </Select>
         </div>
       )}
-      {shown.length === 0 && all.planned.length > 0 && (
+      {all.planned.length > 0 && (
+        <PlanSections
+          plan={plan}
+          query={filter.query}
+          hostsOf={(row) => <Hosts row={row} planned={plan.planned.length} />}
+        />
+      )}
+      {byReason.length > 0 && (
+        <p className="muted plan-unplanned">
+          No plan to sign:{" "}
+          {byReason
+            .map((entry) => `${entry.label}: ${entry.names.join(", ")}`)
+            .join(". ")}
+          .
+        </p>
+      )}
+      <PlanErrors hosts={hosts} />
+    </div>
+  );
+}
+
+export function HostPlan({ host }: { host: SyncHost }) {
+  return (
+    <div className="stack plan-single">
+      <PlanSections plan={byPackage([host])} />
+      <PlanErrors hosts={[host]} />
+    </div>
+  );
+}
+
+function PlanSections({
+  plan,
+  query = "",
+  hostsOf,
+}: {
+  plan: Plan;
+  query?: string;
+  hostsOf?: (row: PackageRow) => ReactNode;
+}) {
+  const typed = query.trim().toLowerCase();
+  const shown = sections
+    .map((section) => ({
+      ...section,
+      rows: plan[section.change].filter((row) =>
+        row.name.toLowerCase().includes(typed),
+      ),
+    }))
+    .filter((section) => section.rows.length > 0);
+
+  return (
+    <>
+      {shown.length === 0 && (
         <p className="muted" role="status">
           {typed
             ? `No package matches "${query.trim()}".`
@@ -123,7 +173,7 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
                 {section.change !== "remove" && (
                   <col className="plan-col-version" />
                 )}
-                <col className="plan-col-hosts" />
+                {hostsOf && <col className="plan-col-hosts" />}
               </colgroup>
               <TableHeader>
                 <TableRow>
@@ -135,7 +185,7 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
                   {section.change === "update" && (
                     <TableHead>From → to</TableHead>
                   )}
-                  <TableHead>Hosts</TableHead>
+                  {hostsOf && <TableHead>Hosts</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -153,9 +203,9 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
                         {row.from ?? "?"} → {row.to ?? "?"}
                       </TableCell>
                     )}
-                    <TableCell data-label="Hosts">
-                      <Hosts row={row} planned={plan.planned.length} />
-                    </TableCell>
+                    {hostsOf && (
+                      <TableCell data-label="Hosts">{hostsOf(row)}</TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
@@ -175,15 +225,16 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
           .
         </p>
       )}
-      {byReason.length > 0 && (
-        <p className="muted plan-unplanned">
-          No plan to sign:{" "}
-          {byReason
-            .map((entry) => `${entry.label}: ${entry.names.join(", ")}`)
-            .join(". ")}
-          .
-        </p>
-      )}
+    </>
+  );
+}
+
+function PlanErrors({ hosts }: { hosts: SyncHost[] }) {
+  const errors = hosts.filter(
+    (host) => host.plan && !host.plan.stale && host.plan.error,
+  );
+  return (
+    <>
       {errors.map((host) => (
         <Alert
           key={host.id}
@@ -199,7 +250,7 @@ export function PlanByPackage({ hosts }: { hosts: SyncHost[] }) {
           </AlertContent>
         </Alert>
       ))}
-    </div>
+    </>
   );
 }
 

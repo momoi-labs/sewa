@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  Disclosure,
   EmptyState,
   EmptyStateDescription,
   EmptyStateTitle,
@@ -27,11 +28,10 @@ import {
   useToast,
 } from '@momoi-labs/kiso-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import {
-  createSync,
   editHost,
   type Host,
   type HostEdit,
@@ -41,9 +41,13 @@ import {
   type Named,
   rolesQuery,
 } from '../api';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ErrorAlert } from '../components/ErrorAlert';
+import { LeaveGuard } from '../components/LeaveGuard';
 import { Unknown } from '../components/Unknown';
 import { formatDateTime } from '../format';
+import { plural } from '../sync/sync';
+import { useStartSync } from '../sync/useStartSync';
 import { AdoptDialog } from './AdoptDialog';
 import { ItemChips } from './ItemChips';
 import { itemKey, itemProblem } from './items';
@@ -81,7 +85,6 @@ function editsOf(state: HostState, roles: Named[], items: Item[]): HostEdit[] {
 
 export function HostDesired({ host, state }: { host: Host; state: HostState }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
   const roles = useQuery(rolesQuery);
   const [draftRoles, setDraftRoles] = useState<Named[] | null>(null);
   const [draftItems, setDraftItems] = useState<Item[] | null>(null);
@@ -91,6 +94,8 @@ export function HostDesired({ host, state }: { host: Host; state: HostState }) {
   const edits = editsOf(state, given, items);
   const dirty = edits.length > 0;
   const ready = items.every((item) => adjustmentProblem(item) === null);
+  const start = useStartSync();
+  const [justSaved, setJustSaved] = useState(false);
 
   const save = useMutation({
     mutationFn: () => editHost(host.id, edits),
@@ -98,11 +103,12 @@ export function HostDesired({ host, state }: { host: Host; state: HostState }) {
       queryClient.setQueryData(['hosts', host.id, 'state'], next);
       setDraftRoles(null);
       setDraftItems(null);
+      setJustSaved(true);
       await Promise.all([['roles'], ['syncs']].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
-      toast('success', `${host.name} saved`, 'Sync the host to apply it.');
     },
   });
 
+  const baseline = roles.data?.find((role) => role.builtin);
   const builtin = new Set((roles.data ?? []).filter((role) => role.builtin).map((role) => role.id));
   const have = new Set(given.map((role) => role.id));
   const others = (roles.data ?? []).filter((role) => !have.has(role.id) && !role.builtin);
@@ -126,22 +132,27 @@ export function HostDesired({ host, state }: { host: Host; state: HostState }) {
   }
 
   let message: ReactNode;
-  if (dirty)
-    message = (
-      <>
-        <strong>Unsaved changes.</strong>
-      </>
-    );
+  if (dirty) message = <strong>Unsaved changes.</strong>;
   else message = 'Saved. The host gets it at its next sync.';
 
   return (
     <Form onSubmit={submit} noValidate>
       <div className="form-body">
         {save.isError && <ErrorAlert error={save.error} />}
+        {start.isError && <ErrorAlert error={start.error} thing="sync" />}
         <fieldset className="form-lock" disabled={save.isPending}>
         <ol className="form-steps">
           <li data-done>
             <p className="t-caps">Roles</p>
+            {baseline && (
+              <p className="muted">
+                Every host also gets the built-in role{' '}
+                <Link to="/roles/$roleId" params={{ roleId: baseline.id }}>
+                  {baseline.name}
+                </Link>
+                .
+              </p>
+            )}
             {given.length === 0 ? (
               <p className="muted">This host has no roles.</p>
             ) : (
@@ -206,8 +217,16 @@ export function HostDesired({ host, state }: { host: Host; state: HostState }) {
           </li>
         </ol>
         </fieldset>
+        <EffectiveItems items={state.items} />
+        <LeaveGuard when={dirty} what={host.name} />
       </div>
       <FormActions sticky tone={dirty ? 'warning' : 'neutral'} message={message}>
+        {!dirty && justSaved && host.enrolled_at && host.status !== 'disabled' && (
+          <Button type="button" size="sm" aria-busy={start.isPending} onClick={() => !start.isPending && start.mutate([host.id])}>
+            {start.isPending && <Spinner size="sm" />}
+            Sync this host
+          </Button>
+        )}
         {dirty && (
           <Button type="button" size="sm" onClick={discard} disabled={save.isPending}>
             Discard
@@ -222,6 +241,21 @@ export function HostDesired({ host, state }: { host: Host; state: HostState }) {
   );
 }
 
+function EffectiveItems({ items }: { items: Item[] }) {
+  return (
+    <Disclosure summary={`What this host gets now (${plural(items.length, 'item')}, saved state)`}>
+      <ul className="effective-items">
+        {items.map((item) => (
+          <li key={itemKey(item)}>
+            <span className="mono">{item.name}</span>
+            <span className="mono muted">{item.version}</span>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  );
+}
+
 const health: Record<string, { tone: StatusTone; label: string }> = {
   in_sync: { tone: 'success', label: 'In sync' },
   drift: { tone: 'danger', label: 'Drift' },
@@ -230,23 +264,17 @@ const health: Record<string, { tone: StatusTone; label: string }> = {
 
 export function HostDrift({ host, state }: { host: Host; state: HostState }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const toast = useToast();
   const [adopting, setAdopting] = useState<string | null>(null);
+  const [ignoring, setIgnoring] = useState(false);
   const drift = state.drift;
   const status = drift ? health[drift.status] : null;
   const undeclared = state.undeclared;
-  const revert = useMutation({
-    mutationFn: () => createSync([host.id]),
-    onSuccess: async (sync) => {
-      queryClient.setQueryData(['syncs', sync.id], sync);
-      await queryClient.invalidateQueries({ queryKey: ['syncs'] });
-      await navigate({ to: '/sync/$syncId', params: { syncId: sync.id } });
-    },
-  });
+  const revert = useStartSync();
   const ignore = useMutation({
     mutationFn: () => ignoreDrift(host.id),
     onSuccess: async () => {
+      setIgnoring(false);
       await queryClient.invalidateQueries({ queryKey: ['hosts'] });
       toast('success', 'Drift ignored', 'It shows again when the drift changes or another package appears.');
     },
@@ -255,7 +283,7 @@ export function HostDrift({ host, state }: { host: Host; state: HostState }) {
   const hasUndeclared = (undeclared?.packages.length ?? 0) > 0;
   return (
     <div className="stack">
-      {(revert.isError || ignore.isError) && <ErrorAlert error={revert.error ?? ignore.error} />}
+      {revert.isError && <ErrorAlert error={revert.error} />}
       <KV>
         <KVKey>Health</KVKey>
         <KVValue>
@@ -283,7 +311,7 @@ export function HostDrift({ host, state }: { host: Host; state: HostState }) {
                 variant="primary"
                 aria-busy={revert.isPending}
                 onClick={() => {
-                  if (!revert.isPending) revert.mutate();
+                  if (!revert.isPending) revert.mutate([host.id]);
                 }}
               >
                 {revert.isPending && <Spinner size="sm" />}
@@ -293,12 +321,11 @@ export function HostDrift({ host, state }: { host: Host; state: HostState }) {
           {(drifted || hasUndeclared) && (
             <Button
               size="sm"
-              aria-busy={ignore.isPending}
               onClick={() => {
-                if (!ignore.isPending) ignore.mutate();
+                ignore.reset();
+                setIgnoring(true);
               }}
             >
-              {ignore.isPending && <Spinner size="sm" />}
               Ignore
             </Button>
           )}
@@ -358,6 +385,17 @@ export function HostDrift({ host, state }: { host: Host; state: HostState }) {
           )}
         </>
       )}
+      <ConfirmDialog
+        open={ignoring}
+        onClose={() => setIgnoring(false)}
+        title={`Ignore this drift on ${host.name}?`}
+        description={`Hides this drift on ${host.name} until the plan changes. Nothing is installed or removed.`}
+        action="Ignore for now"
+        busy={ignore.isPending}
+        onConfirm={() => ignore.mutate()}
+      >
+        {ignore.isError && <ErrorAlert error={ignore.error} />}
+      </ConfirmDialog>
       <AdoptDialog host={host} pkg={adopting} onClose={() => setAdopting(null)} />
     </div>
   );

@@ -1,7 +1,10 @@
 import { Alert, AlertContent, AlertDescription, AlertTitle } from '@momoi-labs/kiso-react';
 
+import { ApiFailure } from '../api';
+import { AddPasskeyLink } from '../passkeys/AddPasskeyLink';
 import { PasskeyFailure } from '../webauthn';
 import { ErrorAlert } from './ErrorAlert';
+import { Notice } from './Notice';
 
 const messages: Record<string, { title: string; body: string }> = {
   unsupported: {
@@ -10,7 +13,7 @@ const messages: Record<string, { title: string; body: string }> = {
   },
   no_algorithm: {
     title: 'This authenticator cannot create a passkey that agents check',
-    body: 'Agents check ML-DSA, ES384, and RS256 passkeys only, and this authenticator offers none of them. Use one that does, such as 1Password 8.12.48 or later.',
+    body: 'Use one that offers ML-DSA-65, ML-DSA-87, ML-DSA-44, ES384, or RS256, such as 1Password 8.12.48 or later. Older ES256 passkeys still sign, but you cannot add new ones.',
   },
   cancelled: {
     title: 'The passkey prompt closed',
@@ -26,7 +29,16 @@ const messages: Record<string, { title: string; body: string }> = {
   },
 };
 
-export function PasskeyError({ error, thing }: { error: unknown; thing?: string }) {
+type Props = { error: unknown; thing?: string; syncId?: string };
+
+export function PasskeyError({ error, thing, syncId }: Props) {
+  if (error instanceof ApiFailure && error.code === 'no_passkey') {
+    return (
+      <Notice tone="warning" title="You have no passkey" action={<AddPasskeyLink syncId={syncId} />}>
+        <span>Nothing was signed. Add a passkey and pin it on each host, then come back to this sync.</span>
+      </Notice>
+    );
+  }
   if (!(error instanceof PasskeyFailure)) return <ErrorAlert error={error} thing={thing} />;
   const message = messages[error.reason] ?? messages.failed!;
   return (

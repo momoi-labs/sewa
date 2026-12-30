@@ -85,7 +85,7 @@ export function HostsPage() {
               </Select>
             </ListFilters>
           <TableFrame data-fill="false">
-            <Table>
+            <Table aria-label="Hosts">
               <TableHeader>
                 <TableRow>
                   <TableHead className="col-tight">Name</TableHead>

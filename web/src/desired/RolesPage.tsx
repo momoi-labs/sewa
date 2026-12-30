@@ -63,7 +63,7 @@ export function RolesPage() {
               onClear={() => setQuery('')}
             />
           <TableFrame data-fill="false">
-            <Table>
+            <Table aria-label="Roles">
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>

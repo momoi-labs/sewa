@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalOptions, Host, HostState, ListedHost, Passkey, Sync, SyncHost } from '../api';
 import { mockApi, renderRoute } from '../test-utils';
 import { decode, encode } from '../webauthn';
+import { changedPlans, freeze, sameReview } from './review';
 import { activity, orderHosts } from './sync';
 
 const host: Host = {
@@ -115,11 +116,11 @@ describe('sync', () => {
       'POST /api/syncs': { status: 201, body: ready },
       [`GET /api/syncs/${ready.id}`]: { status: 200, body: ready },
     });
-    renderRoute('/sync');
-    await user.click(await screen.findByRole('button', { name: 'All Linux' }));
+    renderRoute('/sync/new');
+    await user.click(await screen.findByRole('checkbox', { name: 'build-2' }));
     await user.click(screen.getByRole('button', { name: 'Plan 1 host' }));
     await waitFor(() => expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ hosts: [host.id] }));
-    expect(await screen.findByRole('button', { name: 'Sign and sync' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Sign 1 plan' })).toBeInTheDocument();
   });
 
   describe('host picker', () => {
@@ -145,7 +146,7 @@ describe('sync', () => {
         'GET /api/syncs': { status: 200, body: [] },
         'GET /api/syncs/edits': { status: 200, body: { since: null, edits: [] } },
       });
-      renderRoute('/sync');
+      renderRoute('/sync/new');
       await screen.findByRole('table', { name: 'Hosts to sync' });
     };
     const names = () =>
@@ -179,15 +180,32 @@ describe('sync', () => {
     it('acts on the shown hosts only', async () => {
       const user = userEvent.setup();
       await open();
-      await user.click(screen.getByRole('button', { name: 'None' }));
+      await user.click(screen.getByRole('button', { name: 'Clear all' }));
       expect(screen.getByText('0 of 5 selected')).toBeInTheDocument();
       await user.type(screen.getByRole('searchbox', { name: 'Filter hosts by name' }), 'build');
-      await user.click(screen.getByRole('button', { name: 'All' }));
+      await user.click(screen.getByRole('button', { name: 'Select shown (3)' }));
       expect(screen.getByText('3 of 5 selected')).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'All macOS' }));
-      expect(screen.getByText('0 of 5 selected')).toBeInTheDocument();
       await user.clear(screen.getByRole('searchbox', { name: 'Filter hosts by name' }));
       expect(screen.getByRole('checkbox', { name: 'mac-1' })).not.toBeChecked();
+      await user.type(screen.getByRole('searchbox', { name: 'Filter hosts by name' }), 'build-2');
+      await user.click(screen.getByRole('button', { name: 'Clear shown' }));
+      expect(screen.getByText('2 of 5 selected')).toBeInTheDocument();
+    });
+
+    it('names the selected hosts that the filter hides and clears the filter', async () => {
+      const user = userEvent.setup();
+      await open();
+      expect(screen.queryByRole('group', { name: 'Hidden selection' })).not.toBeInTheDocument();
+      await user.type(screen.getByRole('searchbox', { name: 'Filter hosts by name' }), 'build');
+      const hidden = screen.getByRole('group', { name: 'Hidden selection' });
+      expect(hidden).toHaveTextContent('2 selected hosts hidden');
+      expect(hidden).not.toHaveTextContent('mac-1');
+      expect(screen.getByRole('button', { name: 'Plan 5 hosts' })).toBeEnabled();
+      await user.click(within(hidden).getByRole('button', { name: 'Show them' }));
+      expect(hidden).toHaveTextContent('2 selected hosts hidden: mac-1, mac-2');
+      await user.click(within(hidden).getByRole('button', { name: 'Clear filters' }));
+      expect(names()).toHaveLength(5);
+      expect(screen.queryByRole('group', { name: 'Hidden selection' })).not.toBeInTheDocument();
     });
 
     it('shows a host without an OS as unknown', async () => {
@@ -197,7 +215,7 @@ describe('sync', () => {
         'GET /api/syncs': { status: 200, body: [] },
         'GET /api/syncs/edits': { status: 200, body: { since: null, edits: [] } },
       });
-      renderRoute('/sync');
+      renderRoute('/sync/new');
       const table = await screen.findByRole('table', { name: 'Hosts to sync' });
       expect(within(table).getByRole('img', { name: 'The agent reports the OS when it connects' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'OS' }));
@@ -205,8 +223,10 @@ describe('sync', () => {
       await user.click(filter('Unknown'));
       expect(names()).toEqual(['new-1']);
       await user.click(filter('Unknown'));
-      await user.click(screen.getByRole('button', { name: 'None' }));
-      await user.click(screen.getByRole('button', { name: 'All Linux' }));
+      await user.click(screen.getByRole('button', { name: 'Clear all' }));
+      await user.click(filter('Linux'));
+      await user.click(screen.getByRole('button', { name: 'Select shown (1)' }));
+      await user.click(filter('Linux'));
       expect(screen.getByRole('checkbox', { name: 'new-1' })).not.toBeChecked();
       expect(screen.getByRole('checkbox', { name: 'build-1' })).toBeChecked();
     });
@@ -247,7 +267,7 @@ describe('sync', () => {
       },
     });
     renderRoute(`/sync/${ready.id}`);
-    await user.click(await screen.findByRole('button', { name: 'Sign and sync' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign 1 plan' }));
     await waitFor(() => expect(calls.some((call) => call.path.endsWith('/approve'))).toBe(true));
     const request = get.mock.calls[0] as unknown as [CredentialRequestOptions];
     expect(request[0].publicKey!.rpId).toBe('controller.example');
@@ -270,7 +290,7 @@ describe('sync', () => {
       [`POST /api/syncs/${ready.id}/approval`]: { status: 409, body: { error: 'no_passkey' } },
     });
     renderRoute(`/sync/${ready.id}`);
-    await user.click(await screen.findByRole('button', { name: 'Sign and sync' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign 1 plan' }));
     expect(await screen.findByText('You have no passkey')).toBeInTheDocument();
   });
 
@@ -430,7 +450,7 @@ describe('sync', () => {
     const install = await screen.findByRole('table', { name: 'Install (1)' });
     expect(within(install).getByText('jq')).toBeInTheDocument();
     expect(screen.getByText('mise: tool not found: node@99')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sign and sync' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign 1 plan' })).toBeInTheDocument();
   });
 
   it('refuses to sign when the plans changed since the page loaded', async () => {
@@ -444,10 +464,89 @@ describe('sync', () => {
       },
     });
     renderRoute(`/sync/${ready.id}`);
-    await user.click(await screen.findByRole('button', { name: 'Sign and sync' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign 1 plan' }));
     expect(await screen.findByText('The plans changed')).toBeInTheDocument();
     expect(get).not.toHaveBeenCalled();
     expect(calls.some((call) => call.path.endsWith('/approve'))).toBe(false);
+  });
+});
+
+describe('review of the target set', () => {
+  const vim = {
+    ...plan,
+    plan_hash: 'p9',
+    plan: { resources: [{ id: { kind: 'package', name: 'vim' }, current: '9.1', desired: 'absent', action: 'remove' }] },
+  };
+  const offline = picked('late', 'build-2', { plan: null, status: 'disconnected' });
+  const before: Sync = { ...ready, hosts: [picked(host.id, 'build-1'), offline] };
+  const back: Sync = { ...before, hosts: [before.hosts[0]!, picked('late', 'build-2', { plan: vim })] };
+  const target = (id: string, plan_hash: string) => ({ host_id: id, instance_uid: 'u', config_hash: 'c1', plan_hash });
+
+  it('reports a host that reconnects with a plan, once', () => {
+    const reviewed = freeze(before);
+    expect(reviewed.map((one) => one.target === null)).toEqual([false, true]);
+    expect(changedPlans(reviewed, before)).toEqual([]);
+    expect(changedPlans(reviewed, back)).toEqual([
+      { id: 'late', name: 'build-2', text: 'now has a plan: removes vim' },
+    ]);
+    expect(changedPlans(freeze(back), back)).toEqual([]);
+  });
+
+  it('reports a plan that went away and a plan that changed', () => {
+    expect(changedPlans(freeze(back), before)).toEqual([
+      { id: 'late', name: 'build-2', text: 'no longer has a plan to sign' },
+    ]);
+    const changed: Sync = { ...before, hosts: [picked(host.id, 'build-1', { plan: vim }), offline] };
+    expect(changedPlans(freeze(before), changed)).toEqual([
+      { id: host.id, name: 'build-1', text: 'now removes vim, no longer installs jq' },
+    ]);
+  });
+
+  it('accepts only the exact reviewed targets', () => {
+    const reviewed = freeze(before);
+    expect(sameReview(reviewed, [target(host.id, 'p1')])).toBe(true);
+    expect(sameReview(reviewed, [target(host.id, 'p2')])).toBe(false);
+    expect(sameReview(reviewed, [target(host.id, 'p1'), target('late', 'p9')])).toBe(false);
+    expect(sameReview(freeze(back), [target(host.id, 'p1'), target('late', 'p9')])).toBe(true);
+  });
+
+  it('blocks the signature after a reconnect until the new plan is reviewed, then signs both', async () => {
+    const user = userEvent.setup();
+    const { get } = authenticator();
+    let sync = before;
+    const calls = mockApi({
+      [`GET /api/syncs/${ready.id}`]: () => ({ status: 200, body: sync }),
+      [`POST /api/syncs/${ready.id}/approval`]: () => ({
+        status: 200,
+        body: { ...options, hosts: [target(host.id, 'p1'), target('late', 'p9')] },
+      }),
+      [`POST /api/syncs/${ready.id}/approve`]: { status: 200, body: back },
+    });
+    renderRoute(`/sync/${ready.id}`);
+    await screen.findByRole('button', { name: 'Sign 1 plan' });
+    sync = back;
+    await user.click(screen.getByRole('button', { name: 'Sign 1 plan' }));
+    expect(await screen.findByText('1 plan changed since you reviewed it')).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Sign 2 plans' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'I reviewed the new plans' }));
+    expect(screen.queryByText('1 plan changed since you reviewed it')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign 2 plans' }));
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('/approve'))).toBe(true));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the signature while a filter hides a removal', async () => {
+    const user = userEvent.setup();
+    mockApi({ [`GET /api/syncs/${ready.id}`]: { status: 200, body: back } });
+    renderRoute(`/sync/${ready.id}`);
+    const scope = await screen.findByRole('region', { name: 'Signing scope' });
+    expect(scope).toHaveTextContent('vim (9.1) from build-2');
+    await user.type(screen.getByRole('searchbox', { name: 'Filter packages' }), 'jq');
+    expect(screen.getByText('Your filter hides 1 removal that you would sign')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign 2 plans' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Review all changes' }));
+    expect(screen.getByRole('button', { name: 'Sign 2 plans' })).toBeEnabled();
   });
 });
 
@@ -609,19 +708,25 @@ describe('sync run', () => {
     expect(activity(run(hosts))[0]?.at).toBe('2026-01-02T10:03:00Z');
   });
 
-  it('shows the plan of the next host after another host was picked in the filter', async () => {
+  it('shows the plan of one host without a Hosts column, then the plan of the next host', async () => {
     const user = userEvent.setup();
+    const other = {
+      ...plan,
+      plan: { resources: [{ id: { kind: 'package', name: 'fd' }, current: null, desired: 'latest', action: 'create' }] },
+    };
     const hosts = [
       picked('a', 'build-a', { step: 'failed', result }),
-      picked('b', 'build-b', { step: 'failed', result }),
+      picked('b', 'build-b', { step: 'failed', result, plan: other }),
     ];
     mockApi({ [`GET /api/syncs/${ready.id}`]: { status: 200, body: run(hosts, 'done') } });
     renderRoute(`/sync/${ready.id}`);
 
     await openHosts();
-    await user.type(screen.getByRole('searchbox', { name: 'Filter packages' }), 'zzz');
+    const table = within(screen.getByRole('region', { name: 'build-a detail' })).getByRole('table', { name: 'Install (1)' });
+    expect(within(table).getByText('jq')).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Hosts' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /build-b/ }));
-    expect(screen.getByRole('searchbox', { name: 'Filter packages' })).toHaveValue('');
+    expect(within(screen.getByRole('region', { name: 'build-b detail' })).getByText('fd')).toBeInTheDocument();
   });
 
   it('puts the failed hosts of 40 on top, selects the first and counts each filter', async () => {
@@ -640,6 +745,7 @@ describe('sync run', () => {
     await user.click(status());
     expect(screen.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual([
       'Failed3',
+      'Plan changed0',
       'Applying0',
       'Waiting3',
       'Applied30',
@@ -810,7 +916,7 @@ describe('drift actions', () => {
     });
     await user.click(await screen.findByRole('tab', { name: 'Drift' }));
     await user.click(await screen.findByRole('button', { name: 'Revert' }));
-    expect(await screen.findByRole('button', { name: 'Sign and sync' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Sign 1 plan' })).toBeInTheDocument();
     expect(calls.find((call) => call.path === '/api/syncs' && call.method === 'POST')?.body).toEqual({
       hosts: [host.id],
     });
@@ -835,6 +941,9 @@ describe('drift actions', () => {
     const calls = renderDrift({ [`POST /api/hosts/${host.id}/drift/ignore`]: { status: 204 } });
     await user.click(await screen.findByRole('tab', { name: 'Drift' }));
     await user.click(await screen.findByRole('button', { name: 'Ignore' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(calls.some((call) => call.path.endsWith('/drift/ignore'))).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Ignore for now' }));
     await waitFor(() => expect(calls.some((call) => call.path.endsWith('/drift/ignore'))).toBe(true));
   });
 });
@@ -847,6 +956,44 @@ describe('passkeys', () => {
     credential_id: 'Bw',
     created_at: '2026-01-02T10:00:00Z',
   };
+
+  const instance = { status: 200, body: { host_count: 1, login: 'admin', version: '0.1.0' } };
+
+  it('revokes a passkey after one confirmation and warns about the last one', async () => {
+    const user = userEvent.setup();
+    let keys: Passkey[] = [passkey, { ...passkey, id: 'q', name: 'Phone', login: 'other' }];
+    const calls = mockApi({
+      'GET /api/instance': instance,
+      'GET /api/passkeys': () => ({ status: 200, body: keys }),
+      'DELETE /api/passkeys/q': () => {
+        keys = [passkey];
+        return { status: 204 };
+      },
+    });
+    renderRoute('/passkeys');
+    const table = await screen.findByRole('table', { name: 'Passkeys' });
+    await waitFor(() => expect(within(table).getAllByText('(you)')).toHaveLength(1));
+    const last = 'This is the last active passkey. Nobody can sign plans until someone adds one.';
+    await user.click(await within(table).findByRole('button', { name: 'Revoke Phone' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Revoke Phone?' });
+    expect(within(dialog).queryByText(last)).not.toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke passkey' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(within(table).queryByText('Phone')).not.toBeInTheDocument();
+    await user.click(within(table).getByRole('button', { name: 'Revoke Laptop' }));
+    expect(within(await screen.findByRole('alertdialog')).getByText(last)).toBeInTheDocument();
+  });
+
+  it('warns a login without a passkey and links back to the sync', async () => {
+    mockApi({
+      'GET /api/instance': { ...instance, body: { ...instance.body, login: 'other' } },
+      'GET /api/passkeys': { status: 200, body: [passkey] },
+    });
+    renderRoute(`/passkeys?returnTo=/sync/${ready.id}`);
+    expect(await screen.findByText('Your login has no passkey')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Return to pending sync' })).toHaveAttribute('href', `/sync/${ready.id}`);
+  });
 
   it('creates a passkey with the browser and saves it', async () => {
     const user = userEvent.setup();

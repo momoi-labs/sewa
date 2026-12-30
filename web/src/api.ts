@@ -292,7 +292,14 @@ export type Sync = {
   approvals: ApprovalEntry[];
 };
 
-export type SyncEntry = { id: string; created_at: string; created_by: string; status: SyncStatus; host_count: number };
+export type SyncEntry = {
+  id: string;
+  created_at: string;
+  created_by: string;
+  status: SyncStatus;
+  host_count: number;
+  failed_count: number;
+};
 
 export type EditEntry = {
   id: number;
@@ -357,6 +364,10 @@ export function passkeyOptions() {
 
 export function registerPasskey(registration: PasskeyRegistration) {
   return api<Passkey>('POST', '/api/passkeys', registration);
+}
+
+export function revokePasskey(id: string) {
+  return api<null>('DELETE', `/api/passkeys/${id}`);
 }
 
 export type HostPlan = { host_id: string; instance_uid: string; config_hash: string; plan_hash: string };

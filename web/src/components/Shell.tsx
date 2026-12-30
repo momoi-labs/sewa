@@ -12,6 +12,7 @@ import { type MouseEvent, useState } from 'react';
 import { hostQuery, instanceQuery, roleQuery, syncQuery } from '../api';
 import { formatDateTime } from '../format';
 import { BrandSymbol, Lockup } from './Logo';
+import { useHeadingFocus } from './useHeadingFocus';
 import { applyTheme, savedTheme, type Theme } from './theme';
 
 const AREAS: Record<string, { label: string; to: string }> = {
@@ -41,7 +42,7 @@ function useBreadcrumb(site: string): ConsoleCrumb[] {
   });
   const run = useQuery({
     ...syncQuery(id ?? ''),
-    enabled: first === 'sync' && !!id,
+    enabled: first === 'sync' && !!id && id !== 'new',
     throwOnError: false,
   });
 
@@ -60,7 +61,9 @@ function useBreadcrumb(site: string): ConsoleCrumb[] {
         ? id === 'new'
           ? 'New role'
           : role.data?.name
-        : run.data && formatDateTime(run.data.created_at);
+        : id === 'new'
+          ? 'New sync'
+          : run.data && formatDateTime(run.data.created_at);
 
   const root: ConsoleCrumb = { label: site, href: '/', onClick: go('/') };
   if (!detail) return [root, { label: area.label }];
@@ -71,6 +74,7 @@ export function Shell() {
   const navigate = useNavigate();
   const toast = useToast();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  useHeadingFocus(useRouterState({ select: (state) => state.resolvedLocation?.pathname }));
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const site = window.location.host;
   const instance = useQuery(instanceQuery);
@@ -132,7 +136,11 @@ export function Shell() {
           applyTheme(chosen);
         },
         onSignOut: () => {
-          toast('neutral', 'Signed in via Tailscale', 'Disconnect from the tailnet to sign out.');
+          toast(
+            'neutral',
+            'Your session is your Tailscale login',
+            'Disconnect this device from the tailnet to sign out.',
+          );
         },
       }}
     >

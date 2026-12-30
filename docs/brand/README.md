@@ -56,7 +56,7 @@ bloating at small sizes.
   (`lockup.svg` / `lockup-dark.svg`) in the open sidebar and drawer. Keep
   `web/src/brand/*.svg` identical to `docs/brand/*.svg`.
 - Because `mark.svg` and `lockup.svg` share the exact `256` height and cat
-  coordinates, `--brand-lockup-height` equals `--size-control-sm` directly with
+  coordinates, `--brand-lockup-height` equals `--size-control-lg` directly with
   zero shift when the sidebar collapses.
 - `web/public/favicon.svg` mirrors `docs/brand/favicon.svg`, and
   `web/public/apple-touch-icon.png` mirrors `docs/brand/png/icon-180.png`.

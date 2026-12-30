@@ -1,4 +1,5 @@
 import {
+  Button,
   Chip,
   ChipInput,
   ChipInputBox,
@@ -21,19 +22,23 @@ import { isWord, itemKey, itemProblem, parseOs } from './items';
 
 const MAX_SUGGESTIONS = 8;
 
+export type OsProblems = Record<string, string>;
+
+export type OsOption = { problems: OsProblems; onProblems: (problems: OsProblems) => void };
+
 type Props = {
   value: Item[];
   onChange: (value: Item[]) => void;
   suggestions?: Record<ItemKind, string[]>;
   problem?: (item: Item) => string | null;
   withAbsent?: boolean;
-  withOs?: boolean;
+  os?: OsOption;
 };
 
-export function ItemChips({ value, onChange, suggestions, problem = itemProblem, withAbsent, withOs }: Props) {
-  const shared = { value, onChange, problem, withOs };
+export function ItemChips({ value, onChange, suggestions, problem = itemProblem, withAbsent, os: osOption }: Props) {
+  const shared = { value, onChange, problem, os: osOption };
   const absent = withAbsent ? ' Set a version to absent to leave a role item out.' : '';
-  const os = withOs ? ' Add the option os=linux or os=macos to install an item on one OS only.' : '';
+  const os = osOption ? ' Add the option os=linux or os=macos to install an item on one OS only.' : '';
   return (
     <div className="stack">
       <ItemBox
@@ -75,7 +80,7 @@ function ItemBox({
   value,
   onChange,
   problem,
-  withOs,
+  os,
   label,
   kind,
   suggestions = [],
@@ -99,6 +104,7 @@ function ItemBox({
   const matches = suggestions
     .filter((name) => name.toLowerCase().includes(typed.toLowerCase()) && !mine.some((item) => item.name === name))
     .slice(0, MAX_SUGGESTIONS);
+  const badOs = mine.filter((item) => os && itemKey(item) in os.problems);
   const invalid = mine.filter((item) => problem(item) !== null);
 
   function add(name: string) {
@@ -111,7 +117,27 @@ function ItemBox({
     onChange(value.map((item) => (itemKey(item) === itemKey(target) ? { ...item, ...change } : item)));
   }
 
+  function markOs(target: Item, text: string | null) {
+    if (!os) return;
+    const next = { ...os.problems };
+    if (text === null) delete next[itemKey(target)];
+    else next[itemKey(target)] = text;
+    os.onProblems(next);
+  }
+
+  function setOs(target: Item, value: Item['os']) {
+    markOs(target, null);
+    update(target, { os: value });
+  }
+
+  function commitOs(target: Item, text: string) {
+    const parsed = text.trim() === '' ? null : parseOs(text);
+    if (parsed === undefined) markOs(target, text.trim());
+    else setOs(target, parsed);
+  }
+
   function remove(target: Item) {
+    markOs(target, null);
     onChange(value.filter((item) => itemKey(item) !== itemKey(target)));
   }
 
@@ -128,7 +154,7 @@ function ItemBox({
           {mine.map((item) => {
             const absent = item.version === 'absent';
             return (
-              <Chip key={item.name} invalid={problem(item) !== null}>
+              <Chip key={item.name} invalid={problem(item) !== null || badOs.includes(item)}>
                 <ChipName style={absent ? { textDecoration: 'line-through' } : undefined}>{item.name}</ChipName>
                 <ChipValue
                   value={item.version}
@@ -137,27 +163,22 @@ function ItemBox({
                   confirmLabel={`Confirm ${item.name} version`}
                   onCommit={(version) => update(item, { version: version.trim() || 'latest' })}
                 />
-                {withOs &&
+                {os &&
                   (item.os ? (
                     <ChipOption
                       name="os"
                       value={item.os}
                       editLabel={`Edit ${item.name} OS, currently ${item.os}`}
                       confirmLabel={`Confirm ${item.name} OS`}
-                      onCommit={(text) => {
-                        const os = text.trim() === '' ? null : parseOs(text);
-                        if (os !== undefined) update(item, { os });
-                      }}
+                      onCommit={(text) => commitOs(item, text)}
                     />
                   ) : (
                     <ChipOptionAdd
-                      label={`Add ${item.name} options`}
-                      placeholder="os=linux"
+                      label={item.name}
+                      editLabel={`Add ${item.name} options`}
+                      placeholder="+ os"
                       confirmLabel={`Confirm ${item.name} options`}
-                      onCommit={(text) => {
-                        const os = parseOs(text);
-                        if (os !== undefined) update(item, { os });
-                      }}
+                      onCommit={(text) => commitOs(item, text)}
                     />
                   ))}
                 <ChipRemove aria-label={`Remove ${item.name}`} onClick={() => remove(item)} />
@@ -201,6 +222,24 @@ function ItemBox({
         )}
       </ChipInput>
       <small className="field-hint">{help}</small>
+      {badOs.map((item) => (
+        <div key={item.name} className="stack-xs" role="alert">
+          <ValidationMessage>
+            {item.name}: "{os?.problems[itemKey(item)]}" is not supported. Use os=linux or os=macos.
+          </ValidationMessage>
+          <div className="row-wrap">
+            <Button type="button" size="sm" onClick={() => setOs(item, 'linux')}>
+              Use os=linux
+            </Button>
+            <Button type="button" size="sm" onClick={() => setOs(item, 'macos')}>
+              Use os=macos
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => markOs(item, null)}>
+              {item.os ? `Keep os=${item.os}` : 'Keep every OS'}
+            </Button>
+          </div>
+        </div>
+      ))}
       {invalid.length > 0 && (
         <ValidationMessage>{invalid.map((item) => `${item.name} needs ${problem(item)}.`).join(' ')}</ValidationMessage>
       )}

@@ -11,15 +11,18 @@ import {
   TableRow,
 } from '@momoi-labs/kiso-react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 
 import type { ListedHost } from '../api';
 import { Unknown } from '../components/Unknown';
 import { osNames } from '../format';
 import { HostStatusBadge } from '../hosts/HostStatusBadge';
 import { byName } from './byPackage';
+import { plural } from './sync';
 
 type Filters = { os: Set<string>; status: Set<string>; role: Set<string> };
+const noFilters: Filters = { os: new Set(), status: new Set(), role: new Set() };
+
 type Column = 'name' | 'os' | 'roles' | 'status';
 
 const statuses = [
@@ -51,15 +54,13 @@ export function HostPicker({
   hosts,
   chosen,
   onChange,
-  action,
 }: {
   hosts: ListedHost[];
   chosen: Set<string>;
   onChange: (chosen: Set<string>) => void;
-  action: ReactNode;
 }) {
   const [query, setQuery] = useState('');
-  const [filters, setFilters] = useState<Filters>({ os: new Set(), status: new Set(), role: new Set() });
+  const [filters, setFilters] = useState(noFilters);
   const [sort, setSort] = useState<{ column: Column; direction: 1 | -1 }>({ column: 'name', direction: 1 });
 
   const typed = query.trim().toLowerCase();
@@ -67,6 +68,9 @@ export function HostPicker({
   const shown = hosts
     .filter((host) => matches(host, filters) && host.name.toLowerCase().includes(typed))
     .sort((a, b) => byName(key(a), key(b)) * sort.direction);
+  const [reveal, setReveal] = useState(false);
+  const selected = hosts.filter((host) => chosen.has(host.id));
+  const hidden = selected.filter((host) => !shown.includes(host));
   const picked = shown.filter((host) => chosen.has(host.id)).length;
   const header: boolean | 'indeterminate' = picked === 0 ? false : picked === shown.length ? true : 'indeterminate';
 
@@ -105,13 +109,17 @@ export function HostPicker({
     else next.delete(value);
     setFilters({ ...filters, [group]: next });
   };
-  const pick = (select: (host: ListedHost) => boolean) => {
+  const setShown = (on: boolean) => {
     const next = new Set(chosen);
     for (const host of shown) {
-      if (select(host)) next.add(host.id);
+      if (on) next.add(host.id);
       else next.delete(host.id);
     }
     onChange(next);
+  };
+  const clearFilters = () => {
+    setQuery('');
+    setFilters(noFilters);
   };
   const sortBy = (column: Column) =>
     setSort(sort.column === column ? { column, direction: sort.direction === 1 ? -1 : 1 } : { column, direction: 1 });
@@ -160,22 +168,44 @@ export function HostPicker({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="row-wrap">
-            <Button type="button" size="sm" onClick={() => pick(() => true)}>
-              All
+            <Button
+              type="button"
+              size="sm"
+              disabled={shown.length === 0 || picked === shown.length}
+              onClick={() => setShown(true)}
+            >
+              Select shown ({shown.length})
             </Button>
-            <Button type="button" size="sm" onClick={() => pick((host) => host.os === 'linux')}>
-              All Linux
+            <Button type="button" size="sm" disabled={picked === 0} onClick={() => setShown(false)}>
+              Clear shown
             </Button>
-            <Button type="button" size="sm" onClick={() => pick((host) => host.os === 'macos')}>
-              All macOS
-            </Button>
-            <Button type="button" size="sm" onClick={() => pick(() => false)}>
-              None
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={selected.length === 0}
+              onClick={() => onChange(new Set())}
+            >
+              Clear all
             </Button>
             <span className="muted host-count" role="status">
-              {hosts.filter((host) => chosen.has(host.id)).length} of {hosts.length} selected
+              {selected.length} of {hosts.length} selected
             </span>
           </div>
+          {hidden.length > 0 && (
+            <div className="row-wrap" role="group" aria-label="Hidden selection">
+              <span role="status">
+                {plural(hidden.length, 'selected host')} hidden
+                {reveal && <span className="mono wrap-anywhere">: {hidden.map((host) => host.name).join(', ')}</span>}
+              </span>
+              <Button type="button" size="sm" aria-expanded={reveal} onClick={() => setReveal(!reveal)}>
+                {reveal ? 'Hide them' : 'Show them'}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            </div>
+          )}
           {shown.length === 0 ? (
             <p className="muted" role="status">
               No host matches the search and the filters.
@@ -189,7 +219,7 @@ export function HostPicker({
                       <Checkbox
                         aria-label="Select the shown hosts"
                         checked={header}
-                        onCheckedChange={() => pick(() => header !== true)}
+                        onCheckedChange={() => setShown(header !== true)}
                       />
                     </TableHead>
                     {heading('name', 'Host')}
@@ -228,7 +258,6 @@ export function HostPicker({
               </Table>
             </TableFrame>
           )}
-          <div className="row-wrap">{action}</div>
         </div>
       </div>
     </div>

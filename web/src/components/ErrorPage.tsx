@@ -1,4 +1,4 @@
-import { Button, EmptyStateActions, EmptyStateDescription, EmptyStateTitle } from '@momoi-labs/kiso-react';
+import { Button, EmptyStateActions, EmptyStateDescription } from '@momoi-labs/kiso-react';
 import { useId } from 'react';
 
 import { ApiFailure } from '../api';
@@ -56,7 +56,9 @@ export function ErrorPage({ error, onRetry }: { error: unknown; onRetry: () => v
         <img className="error-page-art" data-art={art} src={arts[art][0]} alt="" />
         <img className="error-page-art error-page-art-dark" src={arts[art][1]} alt="" />
         <p className="mono">{status === 0 ? 'No answer' : `Error ${status}`}</p>
-        <EmptyStateTitle id={titleId}>{page.title}</EmptyStateTitle>
+        <h1 id={titleId} className="error-page-title">
+          {page.title}
+        </h1>
         <EmptyStateDescription>{page.body}</EmptyStateDescription>
         <EmptyStateActions>
           <Button onClick={onRetry}>{page.action}</Button>

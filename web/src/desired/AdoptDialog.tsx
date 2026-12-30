@@ -3,7 +3,6 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -21,7 +20,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 
 import { adoptPackage, type Host, rolesQuery } from '../api';
+import { AffectedHosts } from '../components/AffectedHosts';
 import { ErrorAlert } from '../components/ErrorAlert';
+import { returnFocus } from '../components/returnFocus';
 
 const HOST = 'host';
 
@@ -34,7 +35,9 @@ type Props = {
 export function AdoptDialog({ host, pkg, onClose }: Props) {
   return (
     <Dialog open={pkg !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>{pkg !== null && <AdoptForm host={host} pkg={pkg} onClose={onClose} />}</DialogContent>
+      <DialogContent aria-describedby={undefined} onCloseAutoFocus={returnFocus}>
+        {pkg !== null && <AdoptForm host={host} pkg={pkg} onClose={onClose} />}
+      </DialogContent>
     </Dialog>
   );
 }
@@ -44,6 +47,10 @@ function AdoptForm({ host, pkg, onClose }: { host: Host; pkg: string; onClose: (
   const toast = useToast();
   const roles = useQuery(rolesQuery);
   const [target, setTarget] = useState(HOST);
+  const assigned = (roles.data ?? []).filter(
+    (role) => !role.builtin && role.hosts.some((one) => one.id === host.id),
+  );
+  const role = assigned.find((role) => role.id === target);
   const mutation = useMutation({
     mutationFn: () => adoptPackage(host.id, pkg, target === HOST ? null : target),
     onSuccess: async () => {
@@ -64,9 +71,6 @@ function AdoptForm({ host, pkg, onClose }: { host: Host; pkg: string; onClose: (
     <Form onSubmit={submit} noValidate>
       <DialogHeader>
         <DialogTitle>Adopt {pkg}?</DialogTitle>
-        <DialogDescription>
-          {pkg} joins the desired state at version latest. A role gives it to every host with the role.
-        </DialogDescription>
       </DialogHeader>
       <DialogBody className="stack">
         {mutation.isError && <ErrorAlert error={mutation.error} />}
@@ -79,7 +83,7 @@ function AdoptForm({ host, pkg, onClose }: { host: Host; pkg: string; onClose: (
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={HOST}>Only {host.name}</SelectItem>
-              {(roles.data ?? []).filter((role) => !role.builtin).map((role) => (
+              {assigned.map((role) => (
                 <SelectItem key={role.id} value={role.id}>
                   Role {role.name}
                 </SelectItem>
@@ -87,6 +91,7 @@ function AdoptForm({ host, pkg, onClose }: { host: Host; pkg: string; onClose: (
             </SelectContent>
           </Select>
         </div>
+        {role && <AffectedHosts hosts={role.hosts} />}
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="ghost" autoFocus disabled={mutation.isPending} onClick={onClose}>

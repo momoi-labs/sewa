@@ -12,13 +12,13 @@ import {
   Skeleton,
 } from '@momoi-labs/kiso-react';
 import { useQuery } from '@tanstack/react-query';
-import { getRouteApi } from '@tanstack/react-router';
+import { getRouteApi, Link } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { type Item, type Role, roleQuery, rolesQuery } from '../api';
 import { ErrorAlert, errorCode } from '../components/ErrorAlert';
-import { plural } from '../sync/sync';
-import { ItemChips } from './ItemChips';
+import { LeaveGuard } from '../components/LeaveGuard';
+import { ItemChips, type OsOption, type OsProblems } from './ItemChips';
 import { diffItems, diffSize, itemProblem } from './items';
 import { ItemTable } from './ItemTable';
 import { SaveRoleDialog } from './SaveRoleDialog';
@@ -53,17 +53,10 @@ export function RolePage() {
                   : 'Packages and mise tools for the hosts with this role. Give it to a host on the host page.'}
               </PageHeaderDescription>
             </PageHeader>
-            {role.data && (
-              <Lifecycle
-                status={
-                  <Badge variant="neutral">
-                    {role.data.builtin ? 'Built in' : `Given to ${plural(role.data.hosts.length, 'host')}`}
-                  </Badge>
-                }
-              />
-            )}
+            {role.data?.builtin && <Lifecycle status={<Badge variant="neutral">Built in</Badge>} />}
           </div>
-          <Card className="detail-tabs role-form" data-fill="false">
+          {role.data && !role.data.builtin && <RoleHosts role={role.data} />}
+          <Card className="form-page role-form">
             {!role.data ? (
               <Skeleton />
             ) : role.data.builtin ? (
@@ -75,6 +68,38 @@ export function RolePage() {
         </>
       )}
     </>
+  );
+}
+
+function RoleHosts({ role }: { role: Role }) {
+  return (
+    <Card className="summary-card" data-fill="false">
+      <div className="between summary-row">
+        <div className="stack-xs">
+          <h2 className="t-caps">Hosts with this role ({role.hosts.length})</h2>
+          {role.hosts.length === 0 ? (
+            <p className="muted">None yet. Give the role on a host page, under Desired state.</p>
+          ) : (
+            <ul className="host-badges">
+              {role.hosts.map((host) => (
+                <li key={host.id}>
+                  <Link to="/hosts/$hostId" params={{ hostId: host.id }}>
+                    {host.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {role.hosts.length > 0 && (
+          <Button size="sm" asChild>
+            <Link to="/sync/new" search={{ role: role.id }}>
+              Plan a sync of these hosts
+            </Link>
+          </Button>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -103,6 +128,7 @@ export function RoleSteps({
   nameError,
   items,
   onItems,
+  os,
 }: {
   self: string | null;
   name: string;
@@ -110,6 +136,7 @@ export function RoleSteps({
   nameError: string | undefined;
   items: Item[];
   onItems: (items: Item[]) => void;
+  os: OsOption;
 }) {
   const roles = useQuery(rolesQuery);
   return (
@@ -133,7 +160,7 @@ export function RoleSteps({
         <ItemChips
           value={items}
           onChange={onItems}
-          withOs
+          os={os}
           suggestions={{
             package: namesOf(roles.data, self, 'package'),
             tool: namesOf(roles.data, self, 'tool'),
@@ -150,16 +177,19 @@ function RoleForm({ role }: { role: Role }) {
   const [items, setItems] = useState(role.items);
   const [confirming, setConfirming] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
+  const [osProblems, setOsProblems] = useState<OsProblems>({});
 
   const diff = diffItems(saved.items, items);
   const renamed = name.trim() !== saved.name;
-  const dirty = renamed || diffSize(diff) > 0;
+  const blocked = Object.keys(osProblems).length > 0;
+  const dirty = renamed || blocked || diffSize(diff) > 0;
   const nameError = nameProblem(name, failure);
-  const ready = !nameError && items.every((item) => itemProblem(item) === null);
+  const ready = !blocked && !nameError && items.every((item) => itemProblem(item) === null);
 
   function discard() {
     setName(saved.name);
     setItems(saved.items);
+    setOsProblems({});
     setFailure(null);
   }
 
@@ -191,7 +221,9 @@ function RoleForm({ role }: { role: Role }) {
           nameError={nameError}
           items={items}
           onItems={setItems}
+          os={{ problems: osProblems, onProblems: setOsProblems }}
         />
+        <LeaveGuard when={dirty} what={saved.name} />
       </div>
       <FormActions sticky tone={dirty ? 'warning' : 'neutral'} message={message}>
         {dirty && (

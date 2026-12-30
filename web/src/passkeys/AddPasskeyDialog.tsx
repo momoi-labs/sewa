@@ -17,6 +17,7 @@ import { type FormEvent, useState } from 'react';
 
 import { ApiFailure, passkeyOptions, passkeysQuery, registerPasskey } from '../api';
 import { PasskeyError } from '../components/PasskeyError';
+import { returnFocus } from '../components/returnFocus';
 import { createPasskey } from '../webauthn';
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
@@ -24,7 +25,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 export function AddPasskeyDialog({ open, onOpenChange }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>{open && <AddPasskeyForm onClose={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent onCloseAutoFocus={returnFocus}>{open && <AddPasskeyForm onClose={() => onOpenChange(false)} />}</DialogContent>
     </Dialog>
   );
 }

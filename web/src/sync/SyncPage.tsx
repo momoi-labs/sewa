@@ -1,17 +1,8 @@
 import {
-  Alert,
-  AlertContent,
-  AlertDescription,
-  AlertTitle,
   Button,
-  Card,
-  Form,
-  FormActions,
   PageHeader,
-  PageHeaderDescription,
   PageHeaderTitle,
   Skeleton,
-  Spinner,
   StatusBadge,
   StepBar,
   type StepState,
@@ -23,139 +14,57 @@ import {
   TableHeader,
   TableRow,
 } from '@momoi-labs/kiso-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { type FormEvent, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 
-import { createSync, hostsQuery, type SyncEntry, type SyncHost, syncEditsQuery, syncQuery, syncsQuery } from '../api';
+import { type SyncEntry, type SyncHost, syncEditsQuery, syncQuery, syncsQuery } from '../api';
 import { ErrorAlert } from '../components/ErrorAlert';
+import { ListEmpty } from '../components/ListFilters';
 import { formatDateTime } from '../format';
-import { byName } from './byPackage';
-import { HostPicker } from './HostPicker';
 import { describeEdit, plural } from './sync';
-
-const SHOWN_EDITS = 8;
 
 export function SyncPage() {
   const syncs = useQuery(syncsQuery);
-  const running = syncs.data?.find((sync) => sync.status !== 'done');
-
   return (
     <>
-      <PageHeader>
-        <PageHeaderTitle>New sync</PageHeaderTitle>
-        <PageHeaderDescription>
-          Pick the hosts to bring to the desired state. Each host plans, you sign the plans with a passkey, and each
-          host applies its own.
-        </PageHeaderDescription>
+      <PageHeader
+        actions={
+          <Button size="sm" variant="primary" asChild>
+            <Link to="/sync/new">New sync</Link>
+          </Button>
+        }
+      >
+        <PageHeaderTitle>Sync</PageHeaderTitle>
       </PageHeader>
-      {running && (
-        <Alert variant="info">
-          <AlertContent>
-            <AlertTitle>A sync is under way</AlertTitle>
-            <AlertDescription>
-              Started {formatDateTime(running.created_at)} by {running.created_by}.{' '}
-              <Link to="/sync/$syncId" params={{ syncId: running.id }}>
-                Open it
-              </Link>
-            </AlertDescription>
-          </AlertContent>
-        </Alert>
+      <PendingEdits />
+      {syncs.isError && <ErrorAlert error={syncs.error} thing="sync" onRetry={() => void syncs.refetch()} />}
+      {syncs.isPending && <Skeleton />}
+      {syncs.data?.length === 0 && (
+        <ListEmpty title="No syncs yet">
+          Add a host and give it a role. Then start a sync to install what the role lists.
+        </ListEmpty>
       )}
-      <NewSync />
-      <RecentSyncs />
+      {syncs.data && syncs.data.length > 0 && <RecentSyncs syncs={syncs.data} />}
     </>
   );
 }
 
-function NewSync() {
+function PendingEdits() {
   const edits = useQuery(syncEditsQuery);
-  const hosts = useQuery(hostsQuery);
-  const enrolled = (hosts.data ?? [])
-    .filter((host) => host.enrolled_at !== null && host.status !== 'disabled')
-    .sort((a, b) => byName(a.name, b.name));
-  const [picked, setPicked] = useState<Set<string> | null>(null);
-  const chosen = picked ?? new Set(enrolled.map((host) => host.id));
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const mutation = useMutation({
-    mutationFn: () => createSync(enrolled.filter((host) => chosen.has(host.id)).map((host) => host.id)),
-    onSuccess: async (sync) => {
-      queryClient.setQueryData(['syncs', sync.id], sync);
-      await queryClient.invalidateQueries({ queryKey: ['syncs'] });
-      await navigate({ to: '/sync/$syncId', params: { syncId: sync.id } });
-    },
-  });
-
+  if (edits.isError) return <ErrorAlert error={edits.error} thing="edits" onRetry={() => void edits.refetch()} />;
   const list = edits.data?.edits ?? [];
-  const since = edits.data?.since;
-  const count = enrolled.filter((host) => chosen.has(host.id)).length;
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (count > 0 && !mutation.isPending) mutation.mutate();
-  }
-
+  const latest = list.at(-1);
+  if (!latest) return null;
   return (
-    <Card className="form-page wide-form" data-fill="false">
-      <Form onSubmit={submit} noValidate>
-        <div className="form-body">
-          {edits.isError && <ErrorAlert error={edits.error} thing="edits" onRetry={() => void edits.refetch()} />}
-          {mutation.isError && <ErrorAlert error={mutation.error} thing="sync" />}
-          <ol className="form-steps">
-            <li data-done>
-              <p className="t-caps">Edits since the last sync</p>
-              {edits.isPending ? (
-                <Skeleton />
-              ) : list.length === 0 ? (
-                <p className="muted">
-                  {since ? `No edits since the sync of ${formatDateTime(since)}.` : 'No edits yet.'} A sync still
-                  brings back a host that drifted.
-                </p>
-              ) : (
-                <ul className="stack-sm">
-                  {list.slice(-SHOWN_EDITS).map((edit) => (
-                    <li key={edit.id}>{describeEdit(edit)}</li>
-                  ))}
-                  {list.length > SHOWN_EDITS && (
-                    <li className="muted">and {plural(list.length - SHOWN_EDITS, 'earlier edit')}</li>
-                  )}
-                </ul>
-              )}
-            </li>
-            <li data-done={count > 0 || undefined}>
-              <p className="t-caps">Hosts</p>
-              {hosts.isPending ? (
-                <Skeleton />
-              ) : enrolled.length === 0 ? (
-                <p className="muted">
-                  No host is enrolled yet. <Link to="/">Add a host</Link> first.
-                </p>
-              ) : (
-                <HostPicker hosts={enrolled} chosen={chosen} onChange={setPicked} action={null} />
-              )}
-            </li>
-          </ol>
-        </div>
-        <FormActions sticky message={`${count} of ${enrolled.length} hosts selected`}>
-          <Button type="button" size="sm" onClick={() => void navigate({ to: '/' })}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" variant="primary" disabled={count === 0} aria-busy={mutation.isPending}>
-            {mutation.isPending && <Spinner size="sm" />}
-            Plan {plural(count, 'host')}
-          </Button>
-        </FormActions>
-      </Form>
-    </Card>
+    <p className="muted">
+      {plural(list.length, 'edit')} since the last sync, the latest: {describeEdit(latest)}
+    </p>
   );
 }
 
 const statusNames = { planning: 'Planning', ready: 'Waiting for a signature', applying: 'Applying', done: 'Done' };
 
-function RecentSyncs() {
-  const syncs = useQuery(syncsQuery);
-  if (!syncs.data?.length) return null;
+function RecentSyncs({ syncs }: { syncs: SyncEntry[] }) {
   return (
     <section className="stack-sm">
       <h2 className="t-caps">Recent syncs</h2>
@@ -170,7 +79,7 @@ function RecentSyncs() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {syncs.data.map((sync) => (
+            {syncs.map((sync) => (
               <TableRow key={sync.id}>
                 <TableCell>
                   <Link to="/sync/$syncId" params={{ syncId: sync.id }}>
@@ -186,7 +95,7 @@ function RecentSyncs() {
             ))}
           </TableBody>
         </Table>
-        <div className="table-footer">{plural(syncs.data.length, 'sync')}</div>
+        <div className="table-footer">{plural(syncs.length, 'sync')}</div>
       </TableFrame>
     </section>
   );
@@ -203,13 +112,14 @@ function stepState(host: SyncHost, applying: boolean): StepState {
 
 function SyncState({ sync }: { sync: SyncEntry }) {
   const done = sync.status === 'done';
+  const failures = done && sync.failed_count > 0;
   const detail = useQuery({ ...syncQuery(sync.id), enabled: !done });
   const badge = (
     <StatusBadge
-      tone={done ? 'success' : 'neutral'}
+      tone={failures ? 'danger' : done ? 'success' : 'neutral'}
       pulse={sync.status === 'planning' || sync.status === 'applying'}
     >
-      {statusNames[sync.status]}
+      {failures ? 'Done with failures' : statusNames[sync.status]}
     </StatusBadge>
   );
   const hosts = detail.data?.hosts;

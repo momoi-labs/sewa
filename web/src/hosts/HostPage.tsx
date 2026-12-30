@@ -4,6 +4,7 @@ import {
   AlertDescription,
   AlertTitle,
   Card,
+  Disclosure,
   EmptyState,
   EmptyStateDescription,
   EmptyStateTitle,
@@ -31,6 +32,7 @@ import type { ReactNode } from 'react';
 
 import { eventsQuery, type Host, type HostEvent, hostQuery, hostStateQuery } from '../api';
 import { ErrorAlert } from '../components/ErrorAlert';
+import { Notice } from '../components/Notice';
 import { SkeletonRows } from '../components/SkeletonRows';
 import { Unknown } from '../components/Unknown';
 import { HostDesired, HostDrift } from '../desired/HostDesired';
@@ -44,7 +46,6 @@ export function HostPage() {
   const host = useQuery(hostQuery(hostId));
   const events = useQuery(eventsQuery(hostId));
   const state = useQuery(hostStateQuery(hostId));
-
 
   return (
     <>
@@ -76,8 +77,9 @@ export function HostPage() {
               </AlertContent>
             </Alert>
           )}
+          {host.data?.status === 'waiting' && <WaitingHost host={host.data} />}
           <Card className="detail-tabs">
-            <Tabs defaultValue="summary" sections data-shadow-style="none">
+            <Tabs key={hostId} defaultValue="summary" sections data-shadow-style="none">
               <TabsList aria-label="Host details">
                 <TabsTrigger value="summary">Summary</TabsTrigger>
                 <TabsTrigger value="desired">Desired state</TabsTrigger>
@@ -117,6 +119,24 @@ export function HostPage() {
         </>
       )}
     </>
+  );
+}
+
+function WaitingHost({ host }: { host: Host }) {
+  return (
+    <Notice tone="warning" title={`Waiting for the agent on ${host.name}`}>
+      <span>Lost the command? Disable and Enable this host for a new one.</span>
+      <Disclosure summary="Ran it and still waiting?">
+        <div className="stack-xs">
+          <span>
+            Linux: <code>systemctl status sewa-agent</code>
+          </span>
+          <span>
+            macOS: <code>sudo launchctl list | grep sewa</code>
+          </span>
+        </div>
+      </Disclosure>
+    </Notice>
   );
 }
 
@@ -243,7 +263,7 @@ function Events({
   }
   return (
     <TableFrame frame="none">
-      <Table>
+      <Table aria-label="Events">
         <TableHeader>
           <TableRow>
             <TableHead>Time</TableHead>

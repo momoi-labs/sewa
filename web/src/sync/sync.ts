@@ -49,13 +49,14 @@ export function planState(host: SyncHost): PlanState {
   return host.status === 'connected' ? 'planning' : 'offline';
 }
 
+const signable: SyncHost['step'][] = ['picked', 'failed', 'replan'];
+
+export function canSign(host: SyncHost): boolean {
+  return signable.includes(host.step) && planState(host) === 'changes';
+}
+
 export function sameTargets(sync: Sync, targets: HostPlan[], only?: string[]): boolean {
-  const shown = sync.hosts.filter(
-    (host) =>
-      (!only || only.includes(host.id)) &&
-      ['picked', 'failed', 'replan'].includes(host.step) &&
-      planState(host) === 'changes',
-  );
+  const shown = sync.hosts.filter((host) => (!only || only.includes(host.id)) && canSign(host));
   return (
     shown.length === targets.length &&
     targets.every((target) => {
@@ -74,14 +75,16 @@ export function tally(sync: Sync) {
     applying: of('applying'),
     waiting: of('waiting'),
     applied: of('applied'),
-    failed: of('failed', 'replan'),
+    failed: of('failed'),
+    replan: of('replan'),
   };
 }
 
-export type HostFilter = 'failed' | 'applying' | 'waiting' | 'applied' | 'in_sync' | 'skipped';
+export type HostFilter = 'failed' | 'replan' | 'applying' | 'waiting' | 'applied' | 'in_sync' | 'skipped';
 
 export const hostFilters: { key: HostFilter; label: string }[] = [
   { key: 'failed', label: 'Failed' },
+  { key: 'replan', label: 'Plan changed' },
   { key: 'applying', label: 'Applying' },
   { key: 'waiting', label: 'Waiting' },
   { key: 'applied', label: 'Applied' },
@@ -90,15 +93,7 @@ export const hostFilters: { key: HostFilter; label: string }[] = [
 ];
 
 export function filterOf(step: SyncHost['step']): HostFilter | null {
-  switch (step) {
-    case 'failed':
-    case 'replan':
-      return 'failed';
-    case 'picked':
-      return null;
-    default:
-      return step;
-  }
+  return step === 'picked' ? null : step;
 }
 
 const stepRank: Record<SyncHost['step'], number> = {
@@ -121,7 +116,7 @@ export function orderHosts(hosts: SyncHost[]): SyncHost[] {
 export type ActivityEvent = {
   key: string;
   at: string;
-  kind: 'signed' | 'started' | 'step' | 'applied' | 'failed';
+  kind: 'signed' | 'started' | 'step' | 'applied' | 'failed' | 'replan';
   who: string;
   what: string;
   host: SyncHost | null;
@@ -153,8 +148,9 @@ export function activity(sync: Sync): ActivityEvent[] {
       events.push({ key: `started-${host.id}`, at: host.progress.started_at, kind: 'started', who: host.name, what: 'started', host });
     }
     const at = host.result?.reported_at ?? host.result?.received_at;
-    if (!at || (host.step !== 'applied' && host.step !== 'failed')) continue;
-    events.push({ key: `host-${host.id}`, at, kind: host.step, who: host.name, what: host.step, host });
+    if (!at || (host.step !== 'applied' && host.step !== 'failed' && host.step !== 'replan')) continue;
+    const what = host.step === 'replan' ? 'plan changed, needs a new signature' : host.step;
+    events.push({ key: `host-${host.id}`, at, kind: host.step, who: host.name, what, host });
   }
   return events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
