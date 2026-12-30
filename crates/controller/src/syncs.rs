@@ -519,11 +519,20 @@ pub async fn approve(
     )
     .await?;
     let keys = passkeys::keys(&mut transaction, &state.public_url, Some(&identity.login)).await?;
+    let invalid_assertion = || Failure::new(StatusCode::BAD_REQUEST, "invalid_assertion");
     let approver = sewa_approval::verify(&keys, &approve.assertion, &targets.approval.challenge())
         .map_err(|rejection| match rejection {
             Rejection::WrongChallenge => conflict("plans_changed"),
-            _ => Failure::new(StatusCode::BAD_REQUEST, "invalid_assertion"),
+            _ => invalid_assertion(),
         })?;
+    let passkey: Uuid = sqlx::query_scalar(
+        "SELECT id FROM passkeys
+         WHERE credential_id = $1 AND revoked_at IS NULL FOR SHARE",
+    )
+    .bind(sewa_approval::decode(&approver.id).map_err(|_| invalid_assertion())?)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or_else(invalid_assertion)?;
     for (hosts, step) in [(&targets.in_sync, "in_sync"), (&targets.skipped, "skipped")] {
         sqlx::query(
             "UPDATE sync_hosts SET status = $3
@@ -536,10 +545,6 @@ pub async fn approve(
         .await?;
     }
     if !targets.approval.hosts.is_empty() {
-        let passkey: Uuid = sqlx::query_scalar("SELECT id FROM passkeys WHERE credential_id = $1")
-            .bind(sewa_approval::decode(&approver.id).unwrap_or_default())
-            .fetch_one(&mut *transaction)
-            .await?;
         let hosts = serde_json::to_value(&targets.approval.hosts).map_err(|_| internal())?;
         let assertion = serde_json::to_value(&approve.assertion).map_err(|_| internal())?;
         let approval_id = targets.approval.approval_id;

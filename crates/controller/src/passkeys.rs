@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
@@ -51,11 +51,39 @@ fn passkey(row: PasskeyRow) -> Passkey {
 
 pub async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<Passkey>>> {
     let rows: Vec<PasskeyRow> = sqlx::query_as(
-        "SELECT id, login, name, credential_id, created_at FROM passkeys ORDER BY created_at, id",
+        "SELECT id, login, name, credential_id, created_at FROM passkeys
+         WHERE revoked_at IS NULL ORDER BY created_at, id",
     )
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows.into_iter().map(passkey).collect()))
+}
+
+pub async fn revoke(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let unknown = || Failure::new(StatusCode::NOT_FOUND, "unknown_passkey");
+    let id: Uuid = id.parse().map_err(|_| unknown())?;
+    let mut transaction = state.pool.begin().await?;
+    let name: String = sqlx::query_scalar(
+        "UPDATE passkeys SET revoked_at = now()
+         WHERE id = $1 AND revoked_at IS NULL RETURNING name",
+    )
+    .bind(id)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or_else(unknown)?;
+    events::record_about(
+        &mut transaction,
+        About::default(),
+        events::PASSKEY_REVOKED,
+        serde_json::json!({ "by": identity.login, "passkey_id": id, "name": name }),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn pinned(connection: &mut PgConnection, public_url: &str) -> sqlx::Result<Pinned> {
@@ -69,7 +97,7 @@ pub async fn keys(
 ) -> sqlx::Result<Pinned> {
     let rows: Vec<(Vec<u8>, Vec<u8>, String, i64)> = sqlx::query_as(
         "SELECT credential_id, public_key, login, algorithm FROM passkeys
-         WHERE $1::text IS NULL OR login = $1
+         WHERE revoked_at IS NULL AND ($1::text IS NULL OR login = $1)
          ORDER BY created_at, id",
     )
     .bind(login)
@@ -133,7 +161,12 @@ pub async fn options(
         .bind(&identity.login)
         .execute(&mut *transaction)
         .await?;
-    let mine = keys(&mut transaction, &state.public_url, Some(&identity.login)).await?;
+    let registered: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT credential_id FROM passkeys WHERE login = $1 ORDER BY created_at, id",
+    )
+    .bind(&identity.login)
+    .fetch_all(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     let (rp_id, _) = relying_party(&state.public_url);
     Ok(Json(Options {
@@ -147,7 +180,10 @@ pub async fn options(
             name: identity.login,
         },
         algorithms: sewa_approval::OFFERED,
-        exclude_credentials: mine.keys.into_iter().map(|key| key.id).collect(),
+        exclude_credentials: registered
+            .iter()
+            .map(|id| sewa_approval::encode(id))
+            .collect(),
     }))
 }
 

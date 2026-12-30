@@ -27,7 +27,7 @@ Errors from `/api` and `/v1/enroll` are JSON: `{"error": "<code>"}`.
 | 400 | `invalid_passkey` | The passkey's key, credential id, authenticator data, or client data does not decode or check. |
 | 400 | `unknown_challenge` | The registration challenge is unknown, used, older than five minutes, or of another login. |
 | 400 | `wrong_origin` | The client data's origin is not `SEWA_PUBLIC_URL`. |
-| 400 | `invalid_assertion` | The approval's assertion is not from a passkey of the signed-in user, or does not verify. |
+| 400 | `invalid_assertion` | The assertion fails verification or the credential is not an active passkey of the signed-in user. |
 | 400 | `invalid_body` | The body is not the expected JSON. |
 | 400 | `invalid_item` | An item name or version is empty, longer than 200 characters, has control characters or outer spaces, a tool is `absent`, or the OS is not `linux` or `macos`. |
 | 400 | `duplicate_item` | A role lists the same item twice. |
@@ -41,12 +41,13 @@ Errors from `/api` and `/v1/enroll` are JSON: `{"error": "<code>"}`.
 | 403 | `not_tailnet` | WhoIs does not know the caller as a tailnet node. |
 | 403 | `not_admin` | The caller's login is not in `SEWA_ADMINS`. |
 | 404 | `not_found` | The host, role, or sync does not exist, or the path under `/api` is unknown. |
+| 404 | `unknown_passkey` | The passkey ID is invalid, unknown, or already revoked. |
 | 409 | `already_disabled` | The host is disabled already. |
 | 409 | `not_disabled` | Enable calls a host that is not disabled. |
 | 409 | `name_taken` | A host or role with this name exists. |
 | 409 | `builtin_role` | A save or an adopt writes to the built-in role. sewa manages it, so it is read-only. |
-| 409 | `passkey_exists` | The credential is saved already. |
-| 409 | `no_passkey` | The signed-in user has no passkey to approve with. |
+| 409 | `passkey_exists` | The credential ID is already registered, even if the key was revoked. |
+| 409 | `no_passkey` | The signed-in user has no active passkey to approve with. |
 | 409 | `nothing_to_approve` | No host of the sync has changes to sign, and no picked host is in sync. |
 | 409 | `plans_changed` | A plan changed since the browser got the challenge. Get a new one. |
 | 503 | `whois_unavailable` | tailscaled did not answer. |
@@ -414,7 +415,7 @@ host <host id> instance <agent instance uid> config <config hash> plan <plan has
 
 with one `host` line per host, sorted by host id, each ending in a
 newline. `challenge` is its SHA-256. `allow_credentials` lists the
-signed-in user's passkeys. `409` `no_passkey`, or `nothing_to_approve`
+signed-in user's active passkeys. `409` `no_passkey`, or `nothing_to_approve`
 when no host has changes to sign and no picked host is in sync. With
 only hosts in sync, `hosts` is empty and the signature marks them.
 
@@ -429,7 +430,7 @@ the `approval_id` and `hosts` of the approval call:
 ```
 
 The controller checks it as an agent does, against the signed-in user's
-passkeys, and checks that the plans did not change. An approval id signs
+active passkeys, and checks that the plans did not change. An approval id signs
 once: a second approve with it gets `409` `plans_changed`. It stores the
 approval and the assertion, and sets each signed host to `waiting`.
 Picked hosts in sync go to `in_sync`, and the other picked hosts to
@@ -448,11 +449,11 @@ admin's Tailscale login, and the controller's package version.
 
 ## Passkeys
 
-A passkey signs approvals. Every admin's passkeys are approver keys.
+A passkey signs approvals. Every admin's active passkeys are approver keys.
 
 ### `GET /api/passkeys`
 
-Returns every passkey, oldest first:
+Returns every active passkey, oldest first.
 
 ```json
 [{ "id": "…", "login": "…", "name": "Laptop", "credential_id": "<base64url>", "created_at": "…" }]
@@ -472,6 +473,9 @@ Returns a registration challenge, valid once for five minutes:
 `algorithms` lists the COSE algorithms a new passkey may use, in order of
 preference: ML-DSA-65, ML-DSA-87, ML-DSA-44, ES384, and RS256. ES256 is
 not offered. Passkeys registered as ES256 before keep working.
+
+`exclude_credentials` includes all credential IDs the signed-in admin has
+registered, including revoked ones.
 
 ### `POST /api/passkeys`
 
@@ -504,6 +508,23 @@ key, or the SPKI DER of an ES384 or RS256 key. Returns `201` with the
 passkey. Records `passkey.registered`. A new passkey reaches an agent
 only when the agent pins it again, see
 [Refresh the pinned keys](#refresh-the-pinned-keys).
+
+### `DELETE /api/passkeys/{id}`
+
+Any admin can revoke any active passkey by its `id`, including the last
+one. Returns `204` with no body. An invalid, unknown, or already revoked
+ID returns `404` `unknown_passkey`.
+
+The controller sets `revoked_at` and records `passkey.revoked` with the
+acting admin's login in `data.by`, the key's `data.passkey_id`, and its
+`data.name`. The key disappears from `GET /api/passkeys` and `GET /approvers`.
+The controller rejects new approvals with that key, even for challenges
+issued before revocation. Earlier approvals remain visible in sync history.
+The `credential_id` stays permanently reserved. Registering it again
+returns `409` `passkey_exists` for any login.
+
+Enrolled hosts still trust the key until you
+[refresh the pinned keys](#refresh-the-pinned-keys) on each host.
 
 ## Web app
 
@@ -550,7 +571,7 @@ The installer refuses root and asks for sudo itself, so the script lets
 the user run sudo without a password in `/etc/sudoers.d/sewa-homebrew`
 while it runs, and removes that file afterwards, also when it fails.
 
-The script holds every passkey of the moment, with its algorithm, the RP
+The script holds every active passkey, with its algorithm, the RP
 id, and the origin, and pipes them into `sewa-agent pin`, which stores
 them in `<state dir>/approvers.json` with mode 0600. The install token
 works once, so running the script again on an enrolled host fails before
@@ -577,7 +598,7 @@ To pin the keys of now on an enrolled host, keep its enrollment and run:
 
 The agent reads the controller's address from its state directory, gets
 `/approvers` from it, checks every key, and replaces `approvers.json`.
-It pins every key the controller has, ES256 keys from before included.
+It pins every active key, including older ES256 keys.
 A key that does not load fails the command and keeps the old file. The
 running service reads the new file at its next approval, so it needs no
 restart. Without `--from-controller`, `pin` reads the same JSON from
@@ -796,7 +817,7 @@ per new drift: when a plan of `current` exits 2 with a plan hash other than
 the last drift's. A plan that exits 0 ends the drift. Syncs add
 `sync.created` and `sync.approved` (per host), and the agents' `plan.applied`,
 `apply.failed`, and `apply.replan`, which name the sync. Passkeys add
-`passkey.registered`, and drift actions `drift.adopted` and
+`passkey.registered` and `passkey.revoked`, and drift actions `drift.adopted` and
 `drift.ignored`. Events from before syncs keep their old kinds, such as
 `change.approved`. An admin's disable and enable add `host.disabled` and `host.enabled`.
 The `events` table refuses updates, and refuses deletes except the one of
