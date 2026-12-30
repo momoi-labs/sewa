@@ -288,6 +288,7 @@ pub struct SyncEntry {
     pub created_by: String,
     pub status: &'static str,
     pub host_count: usize,
+    pub failed_count: usize,
 }
 
 pub async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<SyncEntry>>> {
@@ -306,6 +307,11 @@ pub async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<SyncEntry
             created_by: sync.created_by,
             status: sync.status,
             host_count: sync.hosts.len(),
+            failed_count: sync
+                .hosts
+                .iter()
+                .filter(|host| matches!(host.step.as_str(), "failed" | "replan"))
+                .count(),
         });
     }
     Ok(Json(entries))

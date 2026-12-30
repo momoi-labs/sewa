@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
 use crate::install::AgentFiles;
-use crate::whois::{IpNet, WhoIs};
+use crate::whois::{Identity, IpNet, WhoIs};
 
 pub mod desired;
 pub mod drift;
@@ -48,13 +48,18 @@ impl FromRef<AppState> for Arc<AgentFiles> {
 #[derive(Debug, serde::Serialize)]
 pub struct Instance {
     pub address: String,
+    pub login: String,
+    pub version: &'static str,
 }
 
 async fn instance(
     axum::extract::State(state): axum::extract::State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
 ) -> axum::Json<Instance> {
     axum::Json(Instance {
         address: state.public_url.clone(),
+        login: identity.login,
+        version: env!("CARGO_PKG_VERSION"),
     })
 }
 

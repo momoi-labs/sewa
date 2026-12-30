@@ -337,8 +337,12 @@ enrolled and not disabled. Returns `201` with the sync. `400` `no_hosts` or
 Returns the 20 newest syncs:
 
 ```json
-[{ "id": "…", "created_at": "…", "created_by": "…", "status": "done", "host_count": 3 }]
+[{ "id": "…", "created_at": "…", "created_by": "…", "status": "done", "host_count": 3, "failed_count": 1 }]
 ```
+
+`failed_count` counts hosts currently in step `failed` or `replan`. A sync
+can be `done` with failures. Retrying a host removes it from the count
+as soon as its step changes to `waiting`.
 
 ### `GET /api/syncs/edits`
 
@@ -435,8 +439,12 @@ Picked hosts in sync go to `in_sync`, and the other picked hosts to
 
 ### `GET /api/instance`
 
-Returns `{"address": "<SEWA_PUBLIC_URL>"}`, which the web app shows in its
-header.
+Returns the controller's public address (`SEWA_PUBLIC_URL`), the signed-in
+admin's Tailscale login, and the controller's package version.
+
+```json
+{ "address": "https://controller.example", "login": "admin@example.com", "version": "0.1.0" }
+```
 
 ## Passkeys
 
