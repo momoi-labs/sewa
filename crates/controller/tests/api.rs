@@ -188,6 +188,15 @@ async fn only_admins_on_the_tailnet_use_the_api(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
+async fn instance_identifies_the_controller_and_the_caller(pool: PgPool) {
+    let (status, instance) = json_call(&app(pool), ADMIN, "GET", "/api/instance", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(instance["address"], ORIGIN);
+    assert_eq!(instance["login"], "admin@example.com");
+    assert_eq!(instance["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[sqlx::test(migrator = "sewa_controller::MIGRATOR")]
 async fn a_new_host_waits_with_an_install_command(pool: PgPool) {
     let app = app(pool.clone());
     let (status, created) = json_call(
@@ -1329,6 +1338,7 @@ async fn a_sync_goes_to_the_agents_and_back(pool: PgPool) {
     let (_, syncs) = json_call(&app, ADMIN, "GET", "/api/syncs", None).await;
     assert_eq!(syncs[0]["id"], id);
     assert_eq!(syncs[0]["host_count"], 3);
+    assert_eq!(syncs[0]["failed_count"], 0);
 
     let approval_uri = format!("/api/syncs/{id}/approval");
     let (status, body) = json_call(&app, ADMIN, "POST", &approval_uri, None).await;
@@ -1778,6 +1788,9 @@ async fn a_failed_or_replanned_host_is_signed_again(pool: PgPool) {
         .map(|h| &h["step"])
         .collect();
     assert_eq!(steps, ["replan", "failed"]);
+    let (_, syncs) = json_call(&app, ADMIN, "GET", "/api/syncs", None).await;
+    assert_eq!(syncs[0]["status"], "done");
+    assert_eq!(syncs[0]["failed_count"], 2);
     assert_eq!(
         sync["hosts"][1]["result"]["log"],
         "pacman: target not found: jq"
@@ -1793,6 +1806,8 @@ async fn a_failed_or_replanned_host_is_signed_again(pool: PgPool) {
         .map(|h| &h["step"])
         .collect();
     assert_eq!(steps, ["waiting", "failed"]);
+    let (_, syncs) = json_call(&app, ADMIN, "GET", "/api/syncs", None).await;
+    assert_eq!(syncs[0]["failed_count"], 1);
     let again = sent_approval(&app, &credential, instance).await.unwrap();
     assert_ne!(again.approval.approval_id, signed.approval.approval_id);
     assert_eq!(again.approval.hosts.len(), 1);
