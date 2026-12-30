@@ -6,6 +6,7 @@ const { once } = require('node:events')
 const { execFileSync, spawn, spawnSync } = require('node:child_process')
 const { setTimeout: delay } = require('node:timers/promises')
 const { id, dir, home, data } = require('./instance.cjs')
+const { seed } = require('./seed.cjs')
 
 const label = 'stack.id=' + id
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
@@ -160,6 +161,8 @@ async function serve() {
       const health = await fetch(origin + '/api/instance', { signal: AbortSignal.timeout(1000) }).catch(() => null)
       if (health?.ok) break
     }
+
+    await seed({ origin, dbContainer: db, dbPort, login })
 
     fs.writeFileSync(dir + '/url.tmp', origin + '\n')
     fs.renameSync(dir + '/url.tmp', dir + '/url')
