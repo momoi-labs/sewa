@@ -43,6 +43,7 @@ bloating at small sizes.
 | `cat-mono.svg` | Cat alone in `currentColor` (`0 0 1381 794`). |
 | `favicon.svg` | Adaptive square favicon (`prefers-color-scheme: dark` enables the refined ivory halo). Keep identical to `web/public/favicon.svg`. |
 | `error-403.svg`, `error-403-dark.svg` | Guarding cat for 403 / access denied. |
+| `error-404.svg`, `error-404-dark.svg` | Curious cat on the box with question marks for 404 / unknown page. |
 | `error-500.svg`, `error-500-dark.svg` | Cat with wrench on cracked box for 5xx server failures. |
 | `error-offline.svg`, `error-offline-dark.svg` | Startled cat for offline / unreachable controller. |
 | `png/` | `1024 px` transparent PNG exports for every SVG, app icons (`icon-32/180/192/512.png`), and the `1200×630` social card (`og.png`). |
